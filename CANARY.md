@@ -74,6 +74,17 @@ avoidModelIds, attribution, clientSurface` — is the **old** one. It is kept in
 tree as `PERCH_ENVELOPE_MODE=honeypot` because it was the only thing measured for a
 long time, but it is not what a current client sends.
 
+`runId` itself is **conditional**, which neither key count above shows, because every
+capture in this table was taken with a turn ticket. Re-measured 2026-11-21 against
+`perchai-cli` **2.4.141** (the version published 2026-11-19): the CLI builds
+`{...body, runId: turn?.runId}`, so with no ticket the key is `undefined` and
+`JSON.stringify` **omits it**. The CLI never invents a run id. So the real counts are
+`9`/`8` depending on the ticket, and `attribution` is `null` unless both `userId` and
+`workspaceId` are present — all 18 captures carry `null`. Both rules are now enforced
+in `buildRequestBody`. Everything else measured for 2.4.134 is byte-identical in
+2.4.141: same nine keys, same 275-char gate paragraph, same `ticketClient: 2`, same
+ticket budget `{standard: 40, flock: 250}`, no new `model-call` fields.
+
 Current 2.4.134, measured key by key. **The key count is driven by one thing: whether
 the CLI was invoked with `--effort`.** It is not a per-lane difference — that was an
 early misreading of ours, corrected by the 2×2 below.

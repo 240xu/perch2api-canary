@@ -22,7 +22,7 @@ import {
 } from './perch-prefix.mjs';
 import { config, loadRuntime } from './config.mjs';
 import { SessionStore } from './session.mjs';
-import { requestTurnTicket } from './ticket.mjs';
+import { maybeRequestTurnTicket } from './ticket.mjs';
 import { buildRequestBody, callModel, fetchAccount, PerchError } from './gateway.mjs';
 import { resolveModel, listModels } from './models.mjs';
 import {
@@ -156,6 +156,9 @@ async function readJson(req, limitBytes = 32 * 1024 * 1024) {
 
 function attributionFor(slot, runId, lane) {
   const session = slot.session ?? {};
+  // `buildRequestBody` collapses this to `null` unless both ids are present, which
+  // is exactly what the CLI's own attributor does. Passing both through keeps the
+  // decision in one place instead of two.
   return {
     userId: session.userId ?? null,
     workspaceId: process.env.PERCH_WORKSPACE_ID || null,
@@ -184,27 +187,25 @@ async function maybeTicket(slot, token) {
   if (config.ticketMode === 'off') return null;
   const now = Date.now();
   if (slot.ticket && slot.ticket.expiresAt > now + 30_000) return slot.ticket;
-  try {
-    const ticket = await requestTurnTicket({
-      baseUrl: slot.session?.appUrl || config.appUrl,
-      token,
-      userAgent: config.userAgent,
-      locale: config.locale,
-    });
+
+  // The mode policy (including the one case where `required` may proceed without
+  // a ticket) lives in ticket.mjs so the gateway and the probes cannot drift.
+  const ticket = await maybeRequestTurnTicket({
+    mode: config.ticketMode,
+    baseUrl: slot.session?.appUrl || config.appUrl,
+    token,
+    userAgent: config.userAgent,
+    locale: config.locale,
+    onWarn: (info) => emit('WARN', { ...info, file: slot.file }),
+  });
+
+  if (ticket) {
     slot.ticket = ticket;
     if (process.env.PERCH_DEBUG_WIRE === '1') {
       console.log('[ticket]', slot.session?.appUrl || config.appUrl, 'run=', ticket.runId, 'id=', ticket.ticketId);
     }
-    return ticket;
-  } catch (error) {
-    if (config.ticketMode === 'required') throw error;
-    emit('WARN', {
-      code: 'ticket_failed',
-      message: `Turn ticket unavailable, continuing without one: ${error.message}`,
-      status: error.status ?? null,
-    });
-    return null;
   }
+  return ticket;
 }
 
 function statusForPerchError(error) {
@@ -279,7 +280,10 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
   try {
     await pace();
 
-    let runId = `p2api-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // No run id until a ticket supplies one. The CLI sends `runId: turn?.runId`,
+    // which drops the key when there is no ticket — inventing a `p2api-…` shape
+    // would be a tell no Perch client produces. `null` here means "omit".
+    let runId = null;
     const buildBody = (rid) => buildRequestBody({
       messages,
       tools,

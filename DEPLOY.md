@@ -63,11 +63,17 @@ The verdict line compares against a **captured official call** (2026-10-13,
 `songyq26/perch_login` honeypot): eight top-level keys, five inside `request`, no
 `lane` inside `request`, `x-perch-call-delta: 1` always present.
 
+That 8-key capture predates `resendAfterOutput` (2.4.114+) and predates our
+understanding that `runId` is conditional — the CLI sends `runId: turn?.runId`, so a
+turn without a ticket carries no `runId` key at all. `inspect-body` therefore compares
+previews against an **unticketed** reference by default; the ticketed nine-key shape
+is asserted by `scripts/e2e-replay.mjs`, which actually mints one.
+
 ---
 
 ## 3. Envelope dialects
 
-`PERCH_ENVELOPE_MODE=honeypot` (default) — the captured shape:
+`PERCH_ENVELOPE_MODE=honeypot` — the old captured shape (no longer the default):
 
 ```
 request, runId, lane, strictManual, preferredModelId, avoidModelIds, attribution, clientSurface
@@ -189,9 +195,10 @@ session -> token refresh -> turn ticket -> wire body -> SSE parse
 
 Nothing leaves the machine, so it runs on a banned account, in CI, or offline. It
 also asserts the *recorded* request rather than a locally built one: nine top-level
-keys, three `request` keys when the caller sent no tools (four with tools), a
-275-character gate paragraph, `preferredModelId: null` and a boolean
-`resendAfterOutput`.
+keys with a ticket (eight without, because `runId` is conditional), three `request`
+keys when the caller sent no tools (five with tools and `toolChoice`), a
+275-character gate paragraph, `preferredModelId: null`, a boolean
+`resendAfterOutput`, and an `attribution` that is either `null` or fully populated.
 
 Failure classes are covered too, because those are where a gateway quietly lies:
 a stream that ends without `done` must be `incomplete_stream`, `done.ok=false` must

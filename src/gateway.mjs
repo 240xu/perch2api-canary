@@ -56,6 +56,31 @@ export class PerchError extends Error {
  * instead, for A/B testing on a live account. The panel shows both fingerprints
  * side by side so the outcome is attributable.
  */
+/**
+ * Deviations that were "more informative" but not what Perch's own client sends.
+ *
+ * Both of these were measured on 2026-11-21 against a 2.4.141 package and the
+ * 2.4.108–2.4.134 captures, and both are the *official* behaviour, not a guess:
+ *
+ * `runId` — the CLI builds `{...body, runId: turn?.runId}`. With no turn ticket
+ * that expression is `undefined`, so `JSON.stringify` drops the key entirely.
+ * The CLI never invents a run id. Ours used to be `p2api-<base36>-<rand>`, a shape
+ * no Perch client has ever emitted; `tkt-cli-<ms>-<rand>` (ticketed) and
+ * `cli-turn-<ms>-<base36>` (telemetry) are the only two the server knows.
+ *
+ * `attribution` — the CLI's `Uw()` returns an object only when `userId` AND
+ * `workspaceId` are both non-empty, otherwise `null`; all 18 captures of 2.4.134
+ * carry `null`. A CLI login without a workspace therefore sends `null`, and we
+ * should too rather than emitting a half-filled object.
+ */
+function officialAttribution(attribution) {
+  if (!attribution) return null;
+  const userId = String(attribution.userId ?? '').trim();
+  const workspaceId = String(attribution.workspaceId ?? '').trim();
+  if (!userId || !workspaceId) return null;
+  return attribution;
+}
+
 export function buildRequestBody({
   messages, tools, toolChoice, maxTokens, temperature, stop,
   model, runId, reasoning, attribution, lane,
@@ -83,14 +108,16 @@ export function buildRequestBody({
 
   const body = {
     request,
-    runId,
+    // See `runId` below: the key is conditional, and its position has to stay
+    // between `request` and `lane` because the wire order is part of the shape.
+    ...(runId ? { runId } : {}),
     lane: lane || config.lane,
     strictManual: false,
     // Always present. Measured null in every capture, including when a model is
     // pinned — the pin travels in `manualModelOptionId`, never here.
     preferredModelId: null,
     avoidModelIds: [],
-    attribution,
+    attribution: officialAttribution(attribution),
     clientSurface: config.clientSurface,
   };
 

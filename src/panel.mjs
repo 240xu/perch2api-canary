@@ -93,12 +93,18 @@ function inspect({ mode, lane, model, envelopeMode, callerSystem, userText, tick
       temperature: 0.6,
       stop: null,
       model: resolved,
-      runId: 'inspect-0000',
+      // A preview has no ticket and therefore no run id — the official client omits
+      // the key entirely in that case. Keeping a placeholder here would make the
+      // preview show a key the real call will not send.
+      runId: null,
       reasoning: null,
       attribution: {
         userId: 'inspect',
         workspaceId: process.env.PERCH_WORKSPACE_ID || null,
-        runId: 'inspect-0000',
+        // A preview has no ticket and therefore no run id — the official client omits
+      // the key entirely in that case. Keeping a placeholder here would make the
+      // preview show a key the real call will not send.
+      runId: null,
         lane: lane || config.lane,
         source: 'cli',
         billingMultiplier: null,
@@ -956,11 +962,11 @@ export async function startPanel({ state, store, guardState, config: cfg }) {
           const token = await store.token(slot);
           const messages = normalizeMessages([{ role: 'user', content: 'Reply with exactly one word: PONG' }], { mode: config.promptMode });
           const model = resolveModel('perch');
-          const runId = `probe-${now.toString(36)}`;
+          const runId = null; // only a ticket supplies one
           const body = buildRequestBody({
             messages, tools: null, toolChoice: null, maxTokens: 512, temperature: 0.2, stop: null,
             model, runId, reasoning: null,
-            attribution: { userId: slot.session?.userId ?? null, workspaceId: process.env.PERCH_WORKSPACE_ID || null, runId, lane: config.lane, source: 'cli', billingMultiplier: null },
+            attribution: { userId: slot.session?.userId ?? null, workspaceId: process.env.PERCH_WORKSPACE_ID || null, lane: config.lane, source: 'cli', billingMultiplier: null },
             lane: config.lane,
           });
           const res2 = await fetch(`${slot.session?.appUrl || config.appUrl}/api/perch-terminal/model-call`, {

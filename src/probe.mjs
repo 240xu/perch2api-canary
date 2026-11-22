@@ -69,7 +69,9 @@ export async function sendModelCallOnce({
   let body;
   try {
     const messages = normalizeMessages([{ role: 'user', content: prompt }], { mode });
-    const runId = ticket?.runId || `probe-${Date.now().toString(36)}`;
+    // Only a ticket supplies a run id; see `officialAttribution` in gateway.mjs for
+    // why an invented one is worse than an absent one.
+    const runId = ticket?.runId || null;
     body = buildRequestBody({
       messages,
       tools: null,

@@ -19,7 +19,7 @@
  *
  * Exit code is 0 only when every case passes.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
@@ -498,6 +498,43 @@ try {
       `source=${body.attribution?.source} runId=${body.attribution?.runId ? 'set' : 'missing'}`);
     check('resendAfterOutput is a boolean', typeof body.resendAfterOutput === 'boolean', String(body.resendAfterOutput));
     check('preferredModelId is null', body.preferredModelId === null, String(body.preferredModelId));
+    // The CLI builds `{...body, runId: turn?.runId}`; with a ticket that key holds
+    // the ticket's run id, which the assertions above already covered indirectly.
+    check("the run id is the ticket's, not one we invented",
+      String(sent?.body?.runId ?? '').startsWith('replay-run-'), String(sent?.body?.runId ?? 'missing'));
+    // `Uw()` returns null unless userId AND workspaceId are both non-empty, and all
+    // 18 captures of 2.4.134 carry null. A half-filled object is the thing to
+    // avoid: it is a shape no Perch client emits. Which of the two outcomes we get
+    // depends on whether a workspace id is configured, so assert the rule, not the
+    // outcome.
+    const attribution = sent?.body?.attribution;
+    const attributionOk = attribution === null
+      || (Boolean(attribution?.userId) && Boolean(attribution?.workspaceId));
+    check('attribution is either null or fully filled, never partial',
+      attributionOk, JSON.stringify(attribution));
+  }
+
+  if (wants('unticketed')) {
+    // This process runs with `PERCH_TICKET_MODE=required`, so the unticketed shape
+    // cannot be produced by a live call here. Check the constructor directly
+    // instead: with no run id the key must be absent, not empty or invented.
+    const { buildRequestBody } = await import('../src/gateway.mjs');
+    const { normalizeMessages } = await import('../src/openai.mjs');
+    const { resolveModel } = await import('../src/models.mjs');
+    const unticketed = buildRequestBody({
+      messages: normalizeMessages([{ role: 'user', content: 'hi' }], { mode: 'canary' }),
+      tools: null, toolChoice: null, maxTokens: 64, temperature: 0.2, stop: null,
+      model: resolveModel('perch'), runId: null, reasoning: null,
+      attribution: { userId: 'u-1', workspaceId: null, lane: 'chat', source: 'cli', billingMultiplier: null },
+      lane: 'chat',
+    });
+    const keys = Object.keys(unticketed);
+    check('an unticketed call omits runId instead of inventing one',
+      !('runId' in unticketed), keys.join(','));
+    check('and its attribution collapses to null without a workspace',
+      unticketed.attribution === null, JSON.stringify(unticketed.attribution));
+    check('the key order stays request -> lane -> ...',
+      keys[0] === 'request' && keys[1] === 'lane', keys.slice(0, 3).join(','));
   }
 
   if (wants('ticket')) {
@@ -568,6 +605,100 @@ try {
       preview.status === 200 && body?.planned === 1 && body?.cells?.[0]?.sysLen === 275,
       `HTTP ${preview.status} planned=${body?.planned}`);
     void res;
+  }
+
+  if (wants('probes')) {
+    // The probe scripts are operators' only way to compare a live account's
+    // behaviour against production traffic, so they must send the same request the
+    // gateway sends. They used to skip the turn ticket, which made every cell a
+    // request the gateway would never make. Run one for real against the recorder
+    // and check the differences are gone.
+    await setScenario('ok');
+    await resetRecorder();
+    const probe = spawnSync(NODE, [path.join(SCRIPT_DIR, 'probe-matrix.mjs'), '--preset', 'core', '--budget', '1', '--gap', '1000'], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        HOME: profileDir,
+        PERCH_CLI_AUTH_DIR: profileDir,
+        PERCH_SESSION_FILES: sessionFile,
+        PERCH_APP_URL: recorderUrl,
+        PERCH_PROMPT_MODE: 'canary',
+        PERCH_TICKET_MODE: 'required',
+        PERCH_ACCESS_OVERRIDE: '1',
+      },
+      encoding: 'utf8',
+      timeout: 90_000,
+    });
+    check('probe-matrix runs against a live-shaped upstream', probe.status === 0,
+      `exit=${probe.status}${probe.status === 0 ? '' : ` ${(probe.stderr || '').split('\n')[0]}`}`);
+
+    const recs = await record();
+    const ticketReq = recs.requests.find((r) => r.path === '/api/perch-terminal/turn-ticket');
+    const call = recs.requests.find((r) => r.path === '/api/perch-terminal/model-call');
+    check('the probe fetches a turn ticket before its cell', Boolean(ticketReq),
+      ticketReq?.body ? `surface=${ticketReq.body.surface}` : 'none');
+    check('the probe attaches the ticket to its cell', Boolean(call?.ticket), call?.ticket ?? 'missing');
+    check('the probe bills against the ticket run id',
+      Boolean(call?.body?.runId) && call.body.runId.startsWith('replay-run-'),
+      String(call?.body?.runId ?? 'missing'));
+  }
+
+  if (wants('ticket-policy')) {
+    // The ticket's failure modes are policy, not plumbing, and the difference
+    // between them is how many requests are spent and whether a turn proceeds at
+    // all. Exercise the module directly: the gateway caches one ticket per slot, so
+    // a live call could only ever show the first branch.
+    const { requestTurnTicket, maybeRequestTurnTicket } = await import('../src/ticket.mjs');
+    const ticketArgs = { baseUrl: recorderUrl, token: 'replay-access', userAgent: 'perchai-cli/replay', locale: 'en' };
+
+    // 429 without `enforced` is a busy signal: retry, then succeed. Reset first so
+    // the attempt count below measures this case alone.
+    await setScenario('ticket429');
+    await resetRecorder();
+    let retried = null;
+    let retriedError = null;
+    const t0 = Date.now();
+    try { retried = await requestTurnTicket(ticketArgs); } catch (e) { retriedError = e; }
+    check('a ticket 429 is retried until it answers', Boolean(retried) && !retriedError,
+      retried ? `ticket=${retried.ticketId} in ${Date.now() - t0}ms` : `error=${retriedError?.code}`);
+    const attempts = (await record()).requests.filter((r) => r.path === '/api/perch-terminal/turn-ticket').length;
+    check('and it took more than one request to get there', attempts >= 2, `${attempts} ticket request(s)`);
+
+    // 429 with `enforced: true` is the plan's own limit: one request, then stop.
+    await setScenario('ticket429-enforced');
+    await resetRecorder();
+    const enforcedT0 = Date.now();
+    let enforcedError = null;
+    try { await requestTurnTicket(ticketArgs); } catch (e) { enforcedError = e; }
+    const enforcedAttempts = (await record()).requests.filter((r) => r.path === '/api/perch-terminal/turn-ticket').length;
+    check('an enforced 429 stops instead of retrying a spent budget',
+      Boolean(enforcedError) && enforcedError.status === 429 && enforcedAttempts === 1,
+      `attempts=${enforcedAttempts} status=${enforcedError?.status}`);
+
+    // `enforced: false` is the server's own permission to skip — required honours it.
+    await setScenario('ticket-not-enforced');
+    let skipped = 'threw';
+    let skippedWarn = null;
+    try {
+      const got = await maybeRequestTurnTicket({
+        mode: 'required', ...ticketArgs, onWarn: (info) => { skippedWarn = info; },
+      });
+      skipped = got === null ? 'null' : 'ticket';
+    } catch { skipped = 'threw'; }
+    check('an explicit enforced:false lets a required turn proceed without a ticket',
+      skipped === 'null', `result=${skipped} warn=${skippedWarn?.code ?? 'none'}`);
+
+    // A 5xx *without* that flag must not be read the same way.
+    await setScenario('ticket-unknown-failure');
+    let unknown = 'returned';
+    try {
+      await maybeRequestTurnTicket({ mode: 'required', ...ticketArgs });
+    } catch { unknown = 'threw'; }
+    check('an unexplained ticket 5xx is still fatal for a required turn',
+      unknown === 'threw', `result=${unknown}`);
+
+    await setScenario('ok');
   }
 
   if (wants('banned')) {

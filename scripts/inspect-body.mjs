@@ -37,10 +37,14 @@ function flag(name) {
  *   with a pin     13 keys — adds manualModelOptionId
  * A pin does NOT populate preferredModelId; it stays null.
  */
+// `runId` is conditional: the CLI sends `runId: turn?.runId`, so the key is absent
+// when no ticket was minted. Every capture below was taken with a ticket, which is
+// why it appears; a preview has neither, so its reference omits it.
 const OFFICIAL_TOP_KEYS = [
   'request', 'runId', 'lane', 'strictManual', 'preferredModelId',
   'avoidModelIds', 'attribution', 'clientSurface',
 ];
+const OFFICIAL_TOP_KEYS_UNTICKETED = OFFICIAL_TOP_KEYS.filter((k) => k !== 'runId');
 const OFFICIAL_TOP_KEYS_MODERN = [...OFFICIAL_TOP_KEYS, 'resendAfterOutput'];
 const OFFICIAL_TOP_KEYS_EFFORT = [...OFFICIAL_TOP_KEYS_MODERN, 'roostModelChoice', 'roostReasoning', 'effort'];
 const OFFICIAL_TOP_KEYS_PIN = [...OFFICIAL_TOP_KEYS_EFFORT, 'manualModelOptionId'];
@@ -49,12 +53,16 @@ const OFFICIAL_REQUEST_KEYS = ['messages', 'temperature', 'maxTokens'];
 const OFFICIAL_REQUEST_KEYS_AGENTS = ['messages', 'tools', 'temperature', 'maxTokens', 'toolChoice'];
 
 /** The reference shape the current config should reproduce. */
-function referenceTopKeys() {
-  if (envelopeMode === 'honeypot') return OFFICIAL_TOP_KEYS;
+/** Which reference to compare against, given whether this run had a ticket. */
+function referenceTopKeys(hasRunId = true) {
+  const base = hasRunId ? OFFICIAL_TOP_KEYS : OFFICIAL_TOP_KEYS_UNTICKETED;
+  if (envelopeMode === 'honeypot') return base;
   if (config.sendRoostExtras) {
-    return model.kind === 'pin' ? OFFICIAL_TOP_KEYS_PIN : OFFICIAL_TOP_KEYS_EFFORT;
+    const effort = base === OFFICIAL_TOP_KEYS ? OFFICIAL_TOP_KEYS_EFFORT : OFFICIAL_TOP_KEYS_EFFORT.filter((k) => k !== 'runId');
+    return model.kind === 'pin' ? [...effort, 'manualModelOptionId'] : effort;
   }
-  return model.kind === 'pin' ? [...OFFICIAL_TOP_KEYS_MODERN, 'manualModelOptionId'] : OFFICIAL_TOP_KEYS_MODERN;
+  const modern = base === OFFICIAL_TOP_KEYS ? OFFICIAL_TOP_KEYS_MODERN : OFFICIAL_TOP_KEYS_MODERN.filter((k) => k !== 'runId');
+  return model.kind === 'pin' ? [...modern, 'manualModelOptionId'] : modern;
 }
 
 const mode = arg('mode', config.promptMode);
@@ -90,7 +98,10 @@ function diffKeys(actual, expected) {
 }
 
 function report(result) {
-  const refTop = referenceTopKeys();
+  // A preview never mints a ticket, so it is always compared against the
+  // unticketed reference. Live bodies are checked by `e2e-replay` instead, which
+  // does have a ticket and asserts the nine-key shape.
+  const refTop = referenceTopKeys(false);
   const refReq = result.requestKeys.includes('tools') || result.requestKeys.includes('toolChoice')
     ? OFFICIAL_REQUEST_KEYS_AGENTS
     : OFFICIAL_REQUEST_KEYS;
@@ -140,7 +151,7 @@ function report(result) {
 if (flag('all')) {
   const rows = PROMPT_MODES.map((m) => {
     const r = run({ mode: m });
-    const top = diffKeys(r.topLevelKeys, referenceTopKeys());
+    const top = diffKeys(r.topLevelKeys, referenceTopKeys(false));
     const req = diffKeys(r.requestKeys, OFFICIAL_REQUEST_KEYS);
     return {
       mode: m,
@@ -158,14 +169,18 @@ if (flag('all')) {
   if (flag('json')) {
     console.log(JSON.stringify({ officialTopKeys: OFFICIAL_TOP_KEYS, officialRequestKeys: OFFICIAL_REQUEST_KEYS, rows }, null, 2));
   } else {
-    console.log(`reference shape: ${referenceTopKeys().length} top-level keys, envelope=${envelopeMode}`);
+    // A preview has no ticket, so `runId` is absent by design; compare against the
+    // unticketed reference or every row reads as a deviation.
+    console.log(`reference shape: ${referenceTopKeys(false).length} top-level keys (unticketed preview), envelope=${envelopeMode}`);
     console.log('mode           injected  systems  sysLen        roles                     topKeys  shape  req  laneInReq  x-call-delta');
     for (const row of rows) {
       console.log(
         `${row.mode.padEnd(14)} ${String(row.chars).padStart(7)}  ${String(row.systems).padStart(7)}  ${row.sysLen.padEnd(13)} ${row.roles.padEnd(25)} ${String(row.topKeys).padStart(7)}  ${row.topOk ? 'yes  ' : 'NO   '}  ${row.reqOk ? 'yes  ' : 'NO   '}  ${row.laneInReq ? 'YES       ' : 'no        '}  ${row.delta ? 'yes' : 'NO'}`,
       );
     }
-    console.log(`\nofficial: ${OFFICIAL_TOP_KEYS.length} top-level keys, ${OFFICIAL_REQUEST_KEYS.length} request keys, no lane inside request, x-perch-call-delta: 1`);
+    console.log(`\nofficial with a ticket: ${OFFICIAL_TOP_KEYS.length} top-level keys (${OFFICIAL_TOP_KEYS.join(',')})`);
+    console.log(`official without one  : ${OFFICIAL_TOP_KEYS_UNTICKETED.length} top-level keys (runId omitted, as the CLI leaves it)`);
+    console.log(`request keys           : ${OFFICIAL_REQUEST_KEYS.length} without tools, ${OFFICIAL_REQUEST_KEYS_AGENTS.length} with; lane never inside request; x-perch-call-delta: 1`);
     console.log(`canary text (${CANARY.length} chars): ${promptForMode('canary').slice(0, 96)}…`);
   }
   process.exit(0);

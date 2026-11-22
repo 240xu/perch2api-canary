@@ -246,7 +246,14 @@ The request path is verified end to end without an account: `scripts/e2e-replay.
 drives session → token refresh → turn ticket → wire body → SSE parse → OpenAI
 translation → eventbus against a scripted upstream, and checks that the body it
 sends has the same nine top-level keys, three `request` keys and 275-character
-gate paragraph the official 2.4.134 client was captured sending.
+gate paragraph the official client sends — verified against 2.4.134 captures and
+re-checked against the 2.4.141 package, where `model-call` is unchanged.
+
+Two details are conditional, and the harness asserts the rule rather than a fixed
+count: `runId` is omitted when no turn ticket was minted (the CLI sends
+`runId: turn?.runId`, which drops the key), and `attribution` is `null` unless both
+`userId` and `workspaceId` are present. Inventing a run id is a tell no Perch client
+produces.
 
 What that cannot prove is that Perch answers 200. That needs an account Perch is
 willing to serve, and the one on this deployment is banned. The last live run of

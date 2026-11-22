@@ -154,12 +154,12 @@ function describeCell(cell) {
   try {
     const messages = normalizeMessages([{ role: 'user', content: prompt }], { mode: cell.mode });
     const model = resolveModel('perch');
-    const runId = `matrix-${Date.now().toString(36)}`;
+    const runId = null; // planned preview only; the live cell gets its id from a ticket
     const body = buildRequestBody({
       messages, tools: null, toolChoice: null, maxTokens: 512, temperature: 0.2, stop: null,
       model, runId, reasoning: null,
       attribution: {
-        userId: null, workspaceId: process.env.PERCH_WORKSPACE_ID || null, runId,
+        userId: null, workspaceId: process.env.PERCH_WORKSPACE_ID || null,
         lane: cell.lane, source: 'cli', billingMultiplier: null,
       },
       lane: cell.lane,

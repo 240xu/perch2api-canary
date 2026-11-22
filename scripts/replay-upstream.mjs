@@ -266,7 +266,10 @@ const server = http.createServer(async (req, res) => {
   if (route === '/__scenario' && req.method === 'POST') {
     const { json: body } = await readBody(req);
     if (body?.scenario) scenario = String(body.scenario);
-    if (body?.reset !== false) modelCallAttempts = 0;
+    if (body?.reset !== false) {
+      modelCallAttempts = 0;
+      ticketSerial = 0;
+    }
     if (VERBOSE) log(`scenario -> ${scenario}`);
     json(res, 200, { ok: true, scenario });
     return;
@@ -341,7 +344,32 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/perch-terminal/turn-ticket') {
     const { json: body } = await readBody(req);
     ticketSerial += 1;
-    remember({ at: new Date().toISOString(), path: route, body });
+    remember({ at: new Date().toISOString(), path: route, body, scenario });
+
+    // The ticket scenarios exist because the gateway's handling of them is policy,
+    // not plumbing: a 429 has to be retried, `enforced: false` has to be honoured,
+    // and `enforced: true` on a 429 must stop rather than spend the exhausted thing
+    // again. Each is a different number of requests and a different run id outcome.
+    if (scenario === 'ticket429') {
+      if (ticketSerial <= 1) {
+        json(res, 429, { ok: false, error: 'turn rate limited', errorCode: 'turn_rate_limited' });
+        return;
+      }
+    } else if (scenario === 'ticket429-enforced') {
+      json(res, 429, {
+        ok: false, error: 'plan turn limit reached', errorCode: 'turn_rate_limited', enforced: true,
+      });
+      return;
+    } else if (scenario === 'ticket-not-enforced') {
+      // 5xx with the server's own "this turn need not carry a ticket".
+      json(res, 503, { ok: false, error: 'mint failed', errorCode: 'mint_failed', enforced: false });
+      return;
+    } else if (scenario === 'ticket-unknown-failure') {
+      // 5xx without `enforced` — the gateway must NOT read this as permission to skip.
+      json(res, 500, { ok: false, error: 'internal error' });
+      return;
+    }
+
     json(res, 200, {
       ok: true,
       ticket: `replay-ticket-${ticketSerial}`,
