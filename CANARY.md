@@ -60,6 +60,14 @@ The refusal is attached to the **self-name**, not to the presence of caller
 instructions. `canary-scrub` rewrites those names and keeps the rest of the
 caller's system text intact.
 
+## 2.5 Whose text this is
+
+The 275-character paragraph in `src/perch-prefix.mjs` is excerpted from Perch's own
+operator prompt. It is here because the surface gate matches on content: a paraphrase
+has never been shown to pass, and this exact paragraph has. It is not covered by this
+repository's MIT licence, and no rights over it are granted. `PERCH_PROMPT_MODE=full`
+sends the prompt you extract from your own install instead; `off` sends none.
+
 ## 3. Envelope: what the official client actually sends
 
 The shape changed twice. Two independent captures, both real:

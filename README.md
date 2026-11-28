@@ -85,6 +85,12 @@ Without a system message Perch refuses the call with `perch_surface_required`, s
 paragraph always travels first. `canary` ships it; `full` needs you to extract yours (above) or
 supply it with `PERCH_SYSTEM_PREFIX`.
 
+> **That 275-character paragraph is Perch's text, not this project's.** It is reproduced in
+> `src/perch-prefix.mjs` because the gate recognises the content of Perch's own operator prompt,
+> and because carrying it is what makes the default mode work with no setup step. The MIT licence
+> here does not extend to it and grants no rights over it. If you would rather not run it,
+> `PERCH_PROMPT_MODE=full` sends the prompt you extracted yourself, and `off` sends none.
+
 The gateway auto-discovers a logged-in Perch session from, in order:
 
 1. `$PERCH_CLI_AUTH_DIR/cli-auth-session.json`
