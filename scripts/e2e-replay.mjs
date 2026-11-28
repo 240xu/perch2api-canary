@@ -493,9 +493,19 @@ try {
       !('lane' in req) && !('stop' in req) && !('reasoning' in req));
     check('the system message is the 275-char gate paragraph', system?.content?.length === 275,
       `${system?.content?.length ?? 0} chars`);
-    check('attribution is present and names the CLI surface',
-      body.attribution?.source === 'cli' && Boolean(body.attribution?.runId),
-      `source=${body.attribution?.source} runId=${body.attribution?.runId ? 'set' : 'missing'}`);
+    // This used to require a non-null attribution, which contradicts the rule two
+    // assertions below: the CLI's attributor returns null unless userId AND
+    // workspaceId are both set, and this harness sets neither. So the assertion is
+    // conditional on the same condition the code uses, and checks the contents only
+    // when an object was actually produced.
+    const needsAttribution = Boolean(process.env.PERCH_WORKSPACE_ID);
+    check('attribution follows the CLI rule for the configured ids',
+      needsAttribution
+        ? body.attribution?.source === 'cli' && body.attribution?.runId === body.runId
+        : body.attribution === null,
+      needsAttribution
+        ? `source=${body.attribution?.source} runIdMatches=${body.attribution?.runId === body.runId}`
+        : 'null (no workspace id configured, as the CLI would send)');
     check('resendAfterOutput is a boolean', typeof body.resendAfterOutput === 'boolean', String(body.resendAfterOutput));
     check('preferredModelId is null', body.preferredModelId === null, String(body.preferredModelId));
     // The CLI builds `{...body, runId: turn?.runId}`; with a ticket that key holds

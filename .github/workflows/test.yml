@@ -1,0 +1,39 @@
+name: test
+
+# The harness in scripts/e2e-replay.mjs boots the gateway against a scripted local
+# upstream. It needs no Perch account and opens no outbound connection, which is the
+# only reason a public CI run is possible at all: the account this was developed
+# against is banned, so anything that required a live call could not be tested here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check every source and script file
+        run: |
+          fail=0
+          for f in src/*.mjs scripts/*.mjs; do
+            node --check "$f" || fail=1
+          done
+          exit $fail
+
+      - name: End-to-end replay (no account, no network)
+        run: node scripts/e2e-replay.mjs
+
+      - name: Body shape against the captured envelope
+        run: node scripts/inspect-body.mjs --all
