@@ -37,11 +37,17 @@ x-perch-locale: en
 Accept: text/event-stream
 
 { "request": { "messages": [...], "tools": [...], "maxTokens": 64 },
-  "runId": "...", "lane": "chat", "clientSurface": "cli",
+  "runId": "<the turn ticket's run id; omitted when there is no ticket>",
+  "lane": "chat", "clientSurface": "cli",
+  "strictManual": false, "preferredModelId": null, "avoidModelIds": [],
+  "attribution": null,                 // an object only when userId AND workspaceId exist
+  "resendAfterOutput": true,
+
+  // only with PERCH_SEND_ROOST_EXTRAS (the CLI's --effort):
   "roostModelChoice": "standard" | "standard_max" | "pro" | "pro_max",
-  "preferredModelId": null, "manualModelOptionId": "<registry option id>",
-  "strictManual": false,
-  "attribution": { "userId": "...", "source": "cli", ... } }
+  "roostReasoning": true, "effort": { "level": "high", "orchestration": false },
+  // only for a pinned model:
+  "manualModelOptionId": "<registry option id>" }
 ```
 
 Stream frames: `reasoning_delta`, `answer_delta`, `tool_call_delta`, `tool_use_end`,
@@ -128,8 +134,9 @@ makes no outbound connection, so it works even when the account is banned.
 | `GET /v1/sessions` | discovered session files, expiry, in-flight count |
 | `GET /health` | liveness, session count, upstream URL |
 
-Auth: set `PERCH2API_KEY` and send `Authorization: Bearer <key>`. Leave it empty for
-loopback-only use.
+Auth: set `PERCH2API_KEY` and send `Authorization: Bearer <key>`. Leaving it empty disables the
+check entirely — the gateway does not refuse to start — so an empty key is only safe while `HOST`
+stays `127.0.0.1`. Bind anything else and the account is open to whoever can reach the port.
 
 ```bash
 curl -s http://127.0.0.1:8790/v1/chat/completions \
@@ -144,11 +151,12 @@ Three ways to address a model:
 | Form | Example | Behaviour |
 |---|---|---|
 | Roost tier | `perch`, `perch-standard-max`, `perch-pro`, `perch-pro-max` | Perch resolves the tier to whatever model the plan allows. Always valid. |
-| Named pin | `kimi-3`, `deepseek-v4.1-flash-1017`, `claude-opus-5.5`, `gpt-6.1-sol` | Resolved to a registry option id and sent as `preferredModelId` + `strictManual`. |
-| Raw option id | `wandb-kimi-k2-6` | Passed through verbatim as `preferredModelId`. |
+| Named pin | `kimi-3`, `deepseek-v4.1-flash-1017`, `claude-opus-5.5`, `gpt-6.1-sol` | Resolved to a registry option id and sent as `manualModelOptionId`, with `strictManual: false`. |
+| Raw option id | `wandb-kimi-k2-6` | Passed through verbatim as `manualModelOptionId`. |
 
-Pins are **real**: `preferredModelId` + `manualModelOptionId` + `strictManual: false` selects the
-model, and `qwen-3.8-max` is currently free on Starter, so it serves `Qwen/Qwen3.8-Max`. Models
+Pins are **real**: `manualModelOptionId` with `strictManual: false` selects the model —
+`preferredModelId` stays `null` in every capture, pinned or not — and `qwen-3.8-max` is currently
+free on Starter, so it serves `Qwen/Qwen3.8-Max`. Models
 outside the plan's pool fall back to the account default instead of erroring — check `perch.model`
 (the model actually served) and `perch.substituted` to see it:
 
@@ -263,6 +271,11 @@ perch2api-canary/
 │   ├── session.mjs         session discovery, refresh, rotation
 │   ├── models.mjs          tier + pin resolution, /v1/models payload
 │   ├── perch-prefix.mjs    the system-prompt gate prefix (measured constant)
+│   ├── guard.mjs           403 classification, ban check, CLI version check
+│   ├── ticket.mjs          turn tickets: fetch, retry, enforced:false policy
+│   ├── probe.mjs           one model call, built the way the gateway builds it
+│   ├── eventbus.mjs        request/event ring buffers the panel reads
+│   ├── panel.mjs           loopback developer panel (HTML + JSON API)
 │   ├── config.mjs          env configuration
 │   └── model-aliases.json  alias -> registry option id table
 ├── scripts/
@@ -273,8 +286,11 @@ perch2api-canary/
 │   ├── e2e-replay.mjs      full-path checks against that stand-in, no account needed
 │   ├── probe-matrix.mjs    sweeps prompt × envelope × lane against a live account
 │   └── smoke.mjs           end-to-end checks against a running instance
-├── docs/RE-FINDINGS.md     reverse-engineering report (observed/inferred/unknown)
-└── re/                     the artifacts the findings came from
+└── docs/RE-FINDINGS.md     reverse-engineering report (observed/inferred/unknown)
+
+# `re/` — the extracted artifacts the findings came from — is gitignored: it is
+# third-party bundle text, and `probes/extract.cjs` regenerates it from your own
+# install of the client.
 ```
 
 ## Status
