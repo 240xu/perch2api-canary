@@ -58,6 +58,25 @@ if (!entry) {
   process.exit(2);
 }
 
+// An `npm pack` tarball contains the package but none of its dependencies, so the CLI
+// starts and dies on the first import. That failure surfaces ~20 lines later as a bare
+// ERR_MODULE_NOT_FOUND, which reads like "wrong version" and is the wrong thing to
+// chase. Catch it where it is still recognisable.
+const deps = path.join(RESOLVED, 'node_modules');
+if (!fs.existsSync(deps)) {
+  console.error(`--cli points at ${RESOLVED}, which has no node_modules.`);
+  console.error('');
+  console.error('An `npm pack` tarball has no dependencies, so the CLI cannot start there.');
+  console.error('Point --cli at the copy you installed instead — the one that runs when you');
+  console.error('type `perch`:');
+  console.error('');
+  console.error('  node scripts/extract-prompt.mjs --cli "$(npm root -g)/perchai-cli"');
+  console.error('');
+  console.error('If that path does not exist, run `perch` and look at where it resolves: the');
+  console.error('directory containing bin/ and dist/ is the one to pass.');
+  process.exit(2);
+}
+
 const PORT = Number(arg('port', '19090'));
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-extract-'));
 const APP = `http://127.0.0.1:${PORT}`;

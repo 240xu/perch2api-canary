@@ -66,10 +66,15 @@ The `full` and `full-agents` modes send Perch's *entire* operator prompt instead
 is Perch's, so it is not in this repository; derive it from the client you installed:
 
 ```bash
-npm pack perchai-cli && tar xzf perchai-cli-*.tgz     # an unpacked bundle to read from
-node scripts/extract-prompt.mjs --cli ./package       # -> .perch-prefix.txt + .perch-prompt-agents.txt
+# point --cli at the perchai-cli you installed above, not at an npm pack tarball:
+# a tarball carries no dependencies, so the CLI cannot start from one
+node scripts/extract-prompt.mjs --cli "$(npm root -g)/perchai-cli"
 PERCH_PROMPT_MODE=full node src/server.mjs
 ```
+
+It writes `.perch-prefix.txt` (Ask) and `.perch-prompt-agents.txt` (Agents), both
+gitignored. If `npm root -g` does not point at your install, the directory holding
+`bin/` and `dist/` for the `perch` you run is the one to pass.
 
 > **Built on [`jawkills/perch2api`](https://github.com/jawkills/perch2api)** (MIT). This
 > repository keeps that history and rewrites the prompt layer, the envelope and the guards
