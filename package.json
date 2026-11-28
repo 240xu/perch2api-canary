@@ -1,5 +1,5 @@
 {
-  "name": "perch2api",
+  "name": "perch2api-canary",
   "version": "1.0.0",
   "private": true,
   "description": "OpenAI-compatible gateway in front of Perch (perchai.app) hosted-model inference",
@@ -18,14 +18,14 @@
     "node": ">=22"
   },
   "license": "MIT",
-  "author": "jawkills",
-  "homepage": "https://github.com/jawkills/perch2api#readme",
+  "author": "240xu",
+  "homepage": "https://github.com/240xu/perch2api-canary#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jawkills/perch2api.git"
+    "url": "git+https://github.com/240xu/perch2api-canary.git"
   },
   "bugs": {
-    "url": "https://github.com/jawkills/perch2api/issues"
+    "url": "https://github.com/240xu/perch2api-canary/issues"
   },
   "keywords": [
     "openai-compatible",

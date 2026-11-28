@@ -52,15 +52,32 @@ The full contract, the surface gate, and the plan limits are documented in
 ## Quick start
 
 ```bash
-git clone https://github.com/jawkills/perch2api && cd perch2api
-npm i -g perchai-cli     # you need your own Perch client for the session + gate prefix
-node scripts/extract-prefix.mjs   # derives .perch-prefix.txt from that install
-node src/server.mjs               # http://127.0.0.1:8790
+git clone https://github.com/240xu/perch2api-canary && cd perch2api-canary
+npm i -g perchai-cli        # you need your own Perch client for the session
+perch login                 # or: node scripts/login.mjs
+node src/server.mjs         # http://127.0.0.1:8790
 ```
 
-The gate prefix is **not** in this repository: it is Perch's own operator preamble, so each user
-derives it from the client they installed (`scripts/extract-prefix.mjs`) or supplies it with
-`PERCH_SYSTEM_PREFIX`. Without it every call is refused upstream with `perch_surface_required`.
+That is the whole setup for the default `canary` prompt mode: it sends the 275-character
+gate paragraph that ships in `src/perch-prefix.mjs`, so there is nothing to extract first.
+
+The `full` and `full-agents` modes send Perch's *entire* operator prompt instead. That text
+is Perch's, so it is not in this repository; derive it from the client you installed:
+
+```bash
+npm pack perchai-cli && tar xzf perchai-cli-*.tgz     # an unpacked bundle to read from
+node scripts/extract-prompt.mjs --cli ./package       # -> .perch-prefix.txt + .perch-prompt-agents.txt
+PERCH_PROMPT_MODE=full node src/server.mjs
+```
+
+> **Built on [`jawkills/perch2api`](https://github.com/jawkills/perch2api)** (MIT). This
+> repository keeps that history and rewrites the prompt layer, the envelope and the guards
+> around measurements taken against the official client; see [CANARY.md](CANARY.md) for what
+> changed and why. Upstream is unmaintained, so fixes land here.
+
+Without a system message Perch refuses the call with `perch_surface_required`, so the gate
+paragraph always travels first. `canary` ships it; `full` needs you to extract yours (above) or
+supply it with `PERCH_SYSTEM_PREFIX`.
 
 The gateway auto-discovers a logged-in Perch session from, in order:
 
