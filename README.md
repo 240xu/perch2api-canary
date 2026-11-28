@@ -13,16 +13,14 @@ client ──► Perch2API :8790 ──► https://app.perchai.app/api/perch-ter
               └────────────────────────┘
 ```
 
-> Unofficial, unaffiliated with Perch. It drives your own logged-in account against
-> `app.perchai.app`; what you do with that account is your decision and your risk.
+> Unofficial; not affiliated with Perch. It sends requests with the credentials of a
+> Perch account you are signed in to.
 
-> **Rebuilt 2026-11-16:** the prompt layer now sends 275 characters instead of the
-> whole operator prompt, the envelope matches a captured official call field for
-> field, and the gateway ships risk guards plus a loopback developer panel. Read
-> [CANARY.md](CANARY.md) for the measurements behind that, and
-> [DEPLOY.md](DEPLOY.md) for the deployment, guards and rollback.
+> Based on [`jawkills/perch2api`](https://github.com/jawkills/perch2api) (MIT); that
+> history is preserved here. What this tree changes and the measurements behind it are in
+> [CANARY.md](CANARY.md).
 
-## Why this works (short version)
+## How it works
 
 The Perch desktop app is a thin Electron shell around `https://app.perchai.app`; the real
 runtime (agent loop + `model-call` client) ships in both the app's `dist-electron/main.js`
@@ -82,20 +80,15 @@ It writes `.perch-prefix.txt` (Ask) and `.perch-prompt-agents.txt` (Agents), bot
 gitignored. If `npm root -g` does not point at your install, the directory holding
 `bin/` and `dist/` for the `perch` you run is the one to pass.
 
-> **Built on [`jawkills/perch2api`](https://github.com/jawkills/perch2api)** (MIT). This
-> repository keeps that history and rewrites the prompt layer, the envelope and the guards
-> around measurements taken against the official client; see [CANARY.md](CANARY.md) for what
-> changed and why. Upstream is unmaintained, so fixes land here.
 
 Without a system message Perch refuses the call with `perch_surface_required`, so the gate
 paragraph always travels first. `canary` ships it; `full` needs you to extract yours (above) or
 supply it with `PERCH_SYSTEM_PREFIX`.
 
-> **That 275-character paragraph is Perch's text, not this project's.** It is reproduced in
-> `src/perch-prefix.mjs` because the gate recognises the content of Perch's own operator prompt,
-> and because carrying it is what makes the default mode work with no setup step. The MIT licence
-> here does not extend to it and grants no rights over it. If you would rather not run it,
-> `PERCH_PROMPT_MODE=full` sends the prompt you extracted yourself, and `off` sends none.
+> That 275-character paragraph is excerpted from Perch's operator prompt and is not covered
+> by this repository's MIT licence. It is reproduced in `src/perch-prefix.mjs` because the
+> gate matches on content. `PERCH_PROMPT_MODE=full` sends a prompt you extracted yourself;
+> `off` sends none.
 
 The gateway auto-discovers a logged-in Perch session from, in order:
 
@@ -154,7 +147,7 @@ Three ways to address a model:
 | Named pin | `kimi-3`, `deepseek-v4.1-flash-1017`, `claude-opus-5.5`, `gpt-6.1-sol` | Resolved to a registry option id and sent as `manualModelOptionId`, with `strictManual: false`. |
 | Raw option id | `wandb-kimi-k2-6` | Passed through verbatim as `manualModelOptionId`. |
 
-Pins are **real**: `manualModelOptionId` with `strictManual: false` selects the model —
+Pins are honoured: `manualModelOptionId` with `strictManual: false` selects the model —
 `preferredModelId` stays `null` in every capture, pinned or not — and `qwen-3.8-max` is currently
 free on Starter, so it serves `Qwen/Qwen3.8-Max`. Models
 outside the plan's pool fall back to the account default instead of erroring — check `perch.model`
