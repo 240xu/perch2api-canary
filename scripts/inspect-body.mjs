@@ -183,6 +183,13 @@ if (flag('all')) {
     console.log(`request keys           : ${OFFICIAL_REQUEST_KEYS.length} without tools, ${OFFICIAL_REQUEST_KEYS_AGENTS.length} with; lane never inside request; x-perch-call-delta: 1`);
     console.log(`canary text (${CANARY.length} chars): ${promptForMode('canary').slice(0, 96)}…`);
   }
+  // Exit non-zero when a row deviates. Without this the CI step that runs --all is
+  // decoration: it would print "NO" beside a broken shape and still report success.
+  const deviating = rows.filter((r) => !r.topOk || !r.reqOk || r.laneInReq || !r.delta);
+  if (deviating.length) {
+    console.error(`\n${deviating.length} of ${rows.length} row(s) deviate: ${deviating.map((r) => r.mode).join(', ')}`);
+    process.exit(1);
+  }
   process.exit(0);
 }
 

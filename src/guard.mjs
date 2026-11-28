@@ -103,7 +103,6 @@ export function envelopeFingerprint({ lane, promptMode, ticketMode, modelKind, e
 export function installedCliPackage() {
   const candidates = [
     process.env.PERCH_CLI_PACKAGE,
-    '/opt/node22/lib/node_modules/perchai-cli/package.json',
     path.join(process.cwd(), 'node_modules', 'perchai-cli', 'package.json'),
   ].filter(Boolean);
   for (const file of candidates) {

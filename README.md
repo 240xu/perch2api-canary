@@ -39,7 +39,8 @@ Accept: text/event-stream
 { "request": { "messages": [...], "tools": [...], "maxTokens": 64 },
   "runId": "...", "lane": "chat", "clientSurface": "cli",
   "roostModelChoice": "standard" | "standard_max" | "pro" | "pro_max",
-  "preferredModelId": "<registry option id>", "strictManual": true,
+  "preferredModelId": null, "manualModelOptionId": "<registry option id>",
+  "strictManual": false,
   "attribution": { "userId": "...", "source": "cli", ... } }
 ```
 
@@ -155,9 +156,9 @@ caller's own system prompt wins.
 
 The default is `PERCH_LANE=chat`, because that is the lane the official CLI uses and therefore
 the one a captured call exercises. Set `PERCH_LANE=code` when you want the persona out of the
-way and your caller's system prompt to be the only instruction; when a request arrives with no
-system prompt at all, the gateway appends a neutral line after the gate paragraph so the model
-does not fall back to the persona.
+way and your caller's system prompt to be the only instruction. Nothing is appended to a caller
+who sends no system prompt: the gate paragraph travels alone, and on `chat`/`worker` the server's
+own persona still applies.
 
 ## Timeouts and long turns
 
@@ -175,7 +176,7 @@ so a client read timeout (nginx-style `499`) will cut it no matter what the gate
 
 ## Vision
 
-Image parts pass straight through in OpenAI shape — `{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}` — and the model reads them (verified: 64x64 solid red PNG -> "Red" from `Qwen/Qwen3.8-Max`). Works on the default `code` lane, so no persona is attached. A top-level `images[]` array is ignored by the server; only message parts are read. `lane: vision` routes to a different model (`kimi-k2-5`) that returns no assistant text, so it is not used.
+Image parts pass straight through in OpenAI shape — `{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}` — and the model reads them (verified: 64x64 solid red PNG -> "Red" from `Qwen/Qwen3.8-Max`). Works on the default `chat` lane; set `PERCH_LANE=code` if you want the persona out of the way. A top-level `images[]` array is ignored by the server; only message parts are read. `lane: vision` routes to a different model (`kimi-k2-5`) that returns no assistant text, so it is not used.
 
 ## Configuration
 
@@ -188,7 +189,6 @@ Image parts pass straight through in OpenAI shape — `{"type":"image_url","imag
 | `PERCH_SESSION_FILES` | *(unset)* | Comma-separated extra session files for rotation |
 | `PERCH_CLI_VERSION` | `unknown` | Version stamped into the `perchai-cli/` User-Agent; set it to the CLI you logged in with |
 | `PERCH_LOCALE` | `en` | `x-perch-locale` header (error text language) |
-| `PERCH_SYSTEM_PREFIX_MODE` | `verbatim` | How `full`/`full-agents` splice the caller's system prompt around Perch's |
 | `PERCH_TIMEOUT_MS` | `300000` | Upstream request timeout |
 | `PERCH_MAX_RETRIES` | `2` | Retries for 5xx / timeouts before the first byte |
 | `PERCH_EXPOSE_REASONING` | `true` | Emit Perch reasoning deltas as `delta.reasoning_content` |
@@ -198,7 +198,6 @@ Image parts pass straight through in OpenAI shape — `{"type":"image_url","imag
 | `PERCH_PROMPT_MODE` | `canary` | Which system text leads the turn: `canary`, `canary-merge`, `canary-scrub`, `full`, `full-agents`, `off` |
 | `PERCH_ENVELOPE_MODE` | `magpie` | Wire dialect: `magpie` (2.4.114+) or `honeypot` (2.4.108, kept for A/B) |
 | `PERCH_TICKET_MODE` | `off` | Turn tickets: `off`, `best-effort` (429 is retried, other failures skip the ticket), `required` |
-| `PERCH_NEUTRAL_SYSTEM` | built in | Instruction appended after the prefix when the caller sends no system prompt |
 
 ## Multi-account
 
@@ -232,16 +231,20 @@ plain HTTP with no vendor headers.
   verbatim, including `perch.limit`).
 - **PT quota.** Inference is metered in Perch credits (`1 PT = $0.001`). `GET /v1/account`
   shows the meter.
-- **Surface gate.** Upstream refuses requests that do not look like a Perch turn. The gateway
-  prepends the preamble from `.perch-prefix.txt` / `PERCH_SYSTEM_PREFIX` unless the caller
-  already starts their system message with it.
-- **No turn tickets needed.** `x-perch-turn-ticket` is optional for this endpoint; the
-  gateway deliberately skips minting, which also dodges the ticket rate limit.
+- **Surface gate.** Upstream refuses requests that do not look like a Perch turn, and it
+  recognises the content rather than the length. The gateway always sends its gate paragraph
+  first: `canary` ships one, `full` uses the preamble you extracted to `.perch-prefix.txt`.
+  A caller's own system message travels as a second system message, unmodified.
+- **Turn tickets are optional, and off by default.** `PERCH_TICKET_MODE=off` sends no ticket;
+  `best-effort` mints one and continues without it if minting fails (a 429 is retried with
+  backoff); `required` treats a ticket failure as fatal unless the server answers
+  `enforced: false`. Minting costs a request against the plan's turn rate limit, which is why
+  `off` is the default.
 
 ## Layout
 
 ```
-perch2api/
+perch2api-canary/
 ├── src/
 │   ├── server.mjs          HTTP server, routing, chat handlers
 │   ├── gateway.mjs         Perch model-call transport + SSE parser
@@ -253,7 +256,8 @@ perch2api/
 │   └── model-aliases.json  alias -> registry option id table
 ├── scripts/
 │   ├── login.mjs           PKCE login, writes cli-auth-session.json
-│   ├── extract-prefix.mjs  derives the gate prefix from your Perch install
+│   ├── extract-prompt.mjs  derives the full operator prompt (ask + agents)
+│   ├── extract-prefix.mjs  derives just the opening gate paragraph
 │   ├── replay-upstream.mjs scripted stand-in for app.perchai.app (records bodies)
 │   ├── e2e-replay.mjs      full-path checks against that stand-in, no account needed
 │   ├── probe-matrix.mjs    sweeps prompt × envelope × lane against a live account

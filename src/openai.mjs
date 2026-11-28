@@ -94,7 +94,7 @@ Today is ${human} (${iso}). Use this for date calculations when scheduling or re
  *   - ask   carries `Workspace root: <cwd>` only; the date lives in turn_context.
  *   - agents carries both.
  *
- * Shipping a frozen `Workspace root: /home/ova` and `Today is Tuesday, October 13,
+ * Shipping a frozen `Workspace root: /home/user` and `Today is Tuesday, October 13,
  * 2026` is worse than shipping no prompt at all: it is a timestamped claim that the
  * request was replayed from an old capture. Rewriting them at send time keeps the
  * body honest without touching the 27,615 characters that did not change.

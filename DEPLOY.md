@@ -2,7 +2,7 @@
 
 Target: a Linux host reachable over SSH, directory `/opt/perch2api`, service `perch2api.service`.
 API listens on `127.0.0.1:8801`; the developer panel listens on `127.0.0.1:8802`.
-The public entry in this deployment is an internal-NPS host rule → `127.0.0.1:8801`; any reverse proxy works.
+The public entry in the reference deployment is a TCP tunnel to `127.0.0.1:8801`; any reverse proxy works.
 
 ---
 

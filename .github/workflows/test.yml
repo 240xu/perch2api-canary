@@ -17,6 +17,14 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The gateway's attribution rule has two branches: an object when both userId
+        # and workspaceId are configured, null otherwise. A single run only ever
+        # exercises one of them, and the one it exercises by default is the trivial
+        # one. Both are real, so both get a job.
+        workspace: ['', '00000000-0000-4000-8000-000000000000']
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +41,8 @@ jobs:
           exit $fail
 
       - name: End-to-end replay (no account, no network)
+        env:
+          PERCH_WORKSPACE_ID: ${{ matrix.workspace }}
         run: node scripts/e2e-replay.mjs
 
       - name: Body shape against the captured envelope

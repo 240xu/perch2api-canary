@@ -237,7 +237,7 @@ Measured sizes, same client, same machine:
 | `agents` | 43,520 | 63 | 12 |
 | `ask` (2.4.108, 2026-10-13) | 37,469 | none | 8 |
 
-Substituting this machine's cwd for `/home/ova` makes our 27,815-character Ask file
+Substituting this machine's cwd for the captured one makes our 27,815-character Ask file
 **byte-identical** to what the client sent (`sha256 84a02b59…`). It is the genuine
 article, not a reconstruction — that file is trustworthy; the 51,887-character Agents
 file is not (it is 2.4.108, from a capture 26 versions old).

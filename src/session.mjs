@@ -39,7 +39,7 @@ const ACCOUNT_TTL_MS = 30_000;
 /**
  * Retry budget for the token endpoint.
  *
- * MEASURED (2026-11-16, wuming): the Supabase auth host completes a TLS handshake
+ * MEASURED (2026-11-16, one Linux host): the Supabase auth host completes a TLS handshake
  * and presents a valid certificate, but ~85% of HTTPS requests to it are reset
  * before a response arrives — 3/20 succeeded, while app.perchai.app, GitHub and npm
  * were 8/8 from the same box. Both Cloudflare anycast IPs behind it behaved the same,

@@ -12,11 +12,11 @@ logged-in Perch session file (Supabase JWT), calls the undocumented
 
 ## Lane and persona
 
-`PERCH_LANE` defaults to `code` on purpose. Perch enforces its Saffron operator prompt
-server-side on the `chat` and `worker` lanes, so a caller cannot remove the persona there; on
-`code` the caller's system prompt wins, and a neutral instruction is appended when the caller
-sends none. Do not "clean up" the gate prefix: every lane requires it (verified against
-`clientSurface` variants and minted turn tickets).
+`PERCH_LANE` defaults to `chat`, which is the lane the official CLI uses and therefore the one a
+captured call exercises. Perch enforces its Saffron operator prompt server-side on the `chat` and
+`worker` lanes, so a caller cannot remove the persona there; on `code` the caller's system prompt
+wins. Nothing is appended when the caller sends no system prompt, so leave the gate paragraph in
+place: every lane requires it (verified against `clientSurface` variants and minted turn tickets).
 
 ## Commands
 
@@ -26,12 +26,14 @@ node scripts/smoke.mjs               # end-to-end checks against a running insta
 node probes/probe-vision.mjs         # vision wire-format matrix (needs a live session)
 node probes/extract.cjs --out re --dump-sources   # rebuild the RE workspace
 node scripts/login.mjs               # PKCE login -> cli-auth-session.json
-node scripts/extract-prefix.mjs      # derive .perch-prefix.txt from a local Perch CLI
+node scripts/extract-prompt.mjs --cli ./package   # derive the full prompt (ask + agents)
 node scripts/login.mjs --dry-run --no-open   # print the OAuth URL without waiting
 PORT=8800 node src/server.mjs        # alternate port
 ```
 
-There is no build step, no test framework, and no linter. `scripts/smoke.mjs` is the gate.
+There is no build step and no linter. `scripts/e2e-replay.mjs` is the gate: it boots the gateway
+against a scripted local upstream and needs no account or network, and CI runs it. `smoke.mjs`
+needs a live account and is the only thing that can prove the server answers 200.
 
 ## Conventions
 
@@ -90,8 +92,8 @@ belongs in a file that is committed.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `no_session` on startup | No `cli-auth-session.json` found | `node scripts/login.mjs`, or set `PERCH_CLI_AUTH_DIR` |
-| 403 `perch_surface_required` | System-prompt prefix dropped (`PERCH_SYSTEM_PREFIX_MODE=off`) | Restore `prepend` |
+| 403 `perch_surface_required` | No system message, or one the server does not recognise | Set `PERCH_PROMPT_MODE=canary`, or extract the prompt for `full` |
 | 403 `starter_model_blocked` | Requested a Pro tier on a Starter/pilot plan | Use `perch` / `perch-standard-max` |
-| 429 `turn_rate_limited` | Too many turn-ticket mints | The gateway never mints tickets; a 429 here means the plan quota, not ticketing |
+| 429 `turn_rate_limited` | Plan turn limit, or too many ticket mints | `PERCH_TICKET_MODE=off` stops minting; `enforced: true` on the 429 means the plan quota |
 | `refresh_failed` | Refresh token rotated elsewhere (CLI/Desktop logged in again) | Re-run `scripts/login.mjs` |
 | Answers look like a different model than requested | Plan pool substitution | Read `perch.model` in the response; that is the truth |

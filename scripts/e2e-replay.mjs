@@ -493,19 +493,23 @@ try {
       !('lane' in req) && !('stop' in req) && !('reasoning' in req));
     check('the system message is the 275-char gate paragraph', system?.content?.length === 275,
       `${system?.content?.length ?? 0} chars`);
-    // This used to require a non-null attribution, which contradicts the rule two
-    // assertions below: the CLI's attributor returns null unless userId AND
-    // workspaceId are both set, and this harness sets neither. So the assertion is
-    // conditional on the same condition the code uses, and checks the contents only
-    // when an object was actually produced.
-    const needsAttribution = Boolean(process.env.PERCH_WORKSPACE_ID);
-    check('attribution follows the CLI rule for the configured ids',
-      needsAttribution
-        ? body.attribution?.source === 'cli' && body.attribution?.runId === body.runId
-        : body.attribution === null,
-      needsAttribution
-        ? `source=${body.attribution?.source} runIdMatches=${body.attribution?.runId === body.runId}`
-        : 'null (no workspace id configured, as the CLI would send)');
+    // The CLI's attributor returns null unless userId AND workspaceId are both set.
+    // The replay session always supplies a userId, so the only variable here is
+    // PERCH_WORKSPACE_ID - CI runs this workflow twice, once with it and once without,
+    // so both branches are exercised rather than just the convenient one. This used to
+    // demand a non-null attribution unconditionally, which is the opposite rule and
+    // only passed because a gitignored .env happened to supply an id.
+    if (process.env.PERCH_WORKSPACE_ID) {
+      check('attribution is a full object when both ids are configured',
+        body.attribution?.source === 'cli'
+          && body.attribution?.userId === 'replay-user'
+          && body.attribution?.workspaceId === process.env.PERCH_WORKSPACE_ID
+          && body.attribution?.runId === body.runId,
+        JSON.stringify(body.attribution ?? null));
+    } else {
+      check('attribution is null when no workspace id is configured',
+        body.attribution === null, JSON.stringify(body.attribution ?? null));
+    }
     check('resendAfterOutput is a boolean', typeof body.resendAfterOutput === 'boolean', String(body.resendAfterOutput));
     check('preferredModelId is null', body.preferredModelId === null, String(body.preferredModelId));
     // The CLI builds `{...body, runId: turn?.runId}`; with a ticket that key holds
@@ -513,15 +517,14 @@ try {
     check("the run id is the ticket's, not one we invented",
       String(sent?.body?.runId ?? '').startsWith('replay-run-'), String(sent?.body?.runId ?? 'missing'));
     // `Uw()` returns null unless userId AND workspaceId are both non-empty, and all
-    // 18 captures of 2.4.134 carry null. A half-filled object is the thing to
-    // avoid: it is a shape no Perch client emits. Which of the two outcomes we get
-    // depends on whether a workspace id is configured, so assert the rule, not the
-    // outcome.
+    // A half-filled object is the shape to avoid: no Perch client emits one. The exact
+    // expectation is asserted in the `body` group above; this one only requires that
+    // whatever came out is never partial.
     const attribution = sent?.body?.attribution;
     const attributionOk = attribution === null
       || (Boolean(attribution?.userId) && Boolean(attribution?.workspaceId));
-    check('attribution is either null or fully filled, never partial',
-      attributionOk, JSON.stringify(attribution));
+    check('attribution is never partially filled',
+      attributionOk, JSON.stringify(attribution ?? null));
   }
 
   if (wants('unticketed')) {
