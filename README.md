@@ -4,7 +4,7 @@ An OpenAI-compatible HTTP gateway in front of **Perch** (`perchai.app`) hosted-m
 inference. Point any OpenAI client, SDK, or router (9Router, LiteLLM, one-api, Cartethyia,
 OpenWebUI, …) at it and use the Perch account's model access over `/v1/chat/completions`.
 
-No dependencies. Node 22+. ~900 lines total.
+No dependencies. Node 22+. ~4,300 lines of `src/`, plus the scripts and the test harness.
 
 ```
 client ──► Perch2API :8790 ──► https://app.perchai.app/api/perch-terminal/model-call
@@ -148,14 +148,16 @@ outside the plan's pool fall back to the account default instead of erroring —
 
 ## Persona and lanes
 
-Perch attaches its own operator-persona system prompt on the
-`chat` and `worker` lanes, and the caller cannot override it (asking the model to drop the
-persona gets refused). The `code` lane does not get it, so the gateway defaults to
-`PERCH_LANE=code`: there the only persona is the 361-character gate prefix, and the caller's
-system prompt wins. When a request arrives with no system prompt at all, the gateway appends a
-neutral instruction after the prefix so the model does not fall back to Saffron.
+Perch attaches its own operator-persona system prompt on the `chat` and `worker`
+lanes, and the caller cannot override it (asking the model to drop the persona gets refused).
+The `code` lane does not get it: there the only system text is the gate paragraph, and the
+caller's own system prompt wins.
 
-Set `PERCH_LANE=chat` for Perch's full operator behaviour (persona included).
+The default is `PERCH_LANE=chat`, because that is the lane the official CLI uses and therefore
+the one a captured call exercises. Set `PERCH_LANE=code` when you want the persona out of the
+way and your caller's system prompt to be the only instruction; when a request arrives with no
+system prompt at all, the gateway appends a neutral line after the gate paragraph so the model
+does not fall back to the persona.
 
 ## Timeouts and long turns
 
@@ -184,15 +186,18 @@ Image parts pass straight through in OpenAI shape — `{"type":"image_url","imag
 | `PERCH_APP_URL` | `https://app.perchai.app` | Upstream app origin |
 | `PERCH_CLI_AUTH_DIR` | *(unset)* | Directory containing `cli-auth-session.json` |
 | `PERCH_SESSION_FILES` | *(unset)* | Comma-separated extra session files for rotation |
-| `PERCH_CLI_VERSION` | `2.4.118` | Version stamped into the `perchai-cli/` User-Agent |
+| `PERCH_CLI_VERSION` | `unknown` | Version stamped into the `perchai-cli/` User-Agent; set it to the CLI you logged in with |
 | `PERCH_LOCALE` | `en` | `x-perch-locale` header (error text language) |
-| `PERCH_SYSTEM_PREFIX_MODE` | `prepend` | `prepend` = gate prefix + caller prompt; `off` = send the prompt as-is (will be refused upstream) |
-| `PERCH_TIMEOUT_MS` | `180000` | Upstream request timeout |
+| `PERCH_SYSTEM_PREFIX_MODE` | `verbatim` | How `full`/`full-agents` splice the caller's system prompt around Perch's |
+| `PERCH_TIMEOUT_MS` | `300000` | Upstream request timeout |
 | `PERCH_MAX_RETRIES` | `2` | Retries for 5xx / timeouts before the first byte |
 | `PERCH_EXPOSE_REASONING` | `true` | Emit Perch reasoning deltas as `delta.reasoning_content` |
 | `PERCH_DISABLE_THINKING` | `false` | Force `reasoning: { enableThinking: false }` upstream |
 | `PERCH2API_LOG` | `true` | Per-request logging |
-| `PERCH_LANE` | `code` | Upstream lane: `code` (persona-free) or `chat` (Perch operator) |
+| `PERCH_LANE` | `chat` | Upstream lane: `chat` (matches the official CLI) or `code` (persona-free) |
+| `PERCH_PROMPT_MODE` | `canary` | Which system text leads the turn: `canary`, `canary-merge`, `canary-scrub`, `full`, `full-agents`, `off` |
+| `PERCH_ENVELOPE_MODE` | `magpie` | Wire dialect: `magpie` (2.4.114+) or `honeypot` (2.4.108, kept for A/B) |
+| `PERCH_TICKET_MODE` | `off` | Turn tickets: `off`, `best-effort` (429 is retried, other failures skip the ticket), `required` |
 | `PERCH_NEUTRAL_SYSTEM` | built in | Instruction appended after the prefix when the caller sends no system prompt |
 
 ## Multi-account
