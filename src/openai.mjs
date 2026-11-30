@@ -369,7 +369,7 @@ export async function pipeAsOpenAIStream({ res, id, created, modelName, call, in
   const state = { sentAny: false, toolCalls: [], textLength: 0, delivered: '' };
 
   const write = (payload) => {
-    if (res.writableEnded) return;
+    if (!started || res.writableEnded) return;
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
@@ -381,24 +381,58 @@ export async function pipeAsOpenAIStream({ res, id, created, modelName, call, in
     choices: [{ index: 0, delta, logprobs: null, finish_reason: finishReason }],
   });
 
-  write(chunk({ role: 'assistant', content: '' }));
+  let started = false;
+  let beat = null;
+  let headerTimer = null;
 
-  // Upstream can sit silent for tens of seconds on large contexts (55k+ tokens).
-  // Clients and proxies drop idle connections, so emit an SSE comment ping; it is
-  // legal between events and ignored by every OpenAI-compatible reader.
-  const beat = config.heartbeatMs > 0
-    ? setInterval(() => {
-      if (res.writableEnded || res.destroyed) {
-        clearInterval(beat);
-        return;
-      }
-      res.write(': keepalive\n\n');
-    }, config.heartbeatMs)
-    : null;
-  if (beat?.unref) beat.unref();
+  // Nothing is written until the upstream response exists. If upstream answers
+  // 429/403 before that, the caller can still retry another account and the
+  // client never sees a 200 or a role frame. After this point the 200 is a
+  // promise that cannot be taken back, so later failures become error frames.
+  const start = () => {
+    if (started) return;
+    started = true;
+    if (headerTimer) {
+      clearTimeout(headerTimer);
+      headerTimer = null;
+    }
+    if (!res.headersSent) {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+    }
+    write(chunk({ role: 'assistant', content: '' }));
 
-  const done = await call({
-    onEvent: (event) => {
+    // Upstream can sit silent for tens of seconds on large contexts (55k+ tokens).
+    // Clients and proxies drop idle connections, so emit an SSE comment ping; it is
+    // legal between events and ignored by every OpenAI-compatible reader.
+    if (config.heartbeatMs > 0) {
+      beat = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          clearInterval(beat);
+          return;
+        }
+        res.write(': keepalive\n\n');
+      }, config.heartbeatMs);
+      if (beat.unref) beat.unref();
+    }
+  };
+
+  // A bounded wait: if upstream is unusually slow, commit the response anyway so
+  // the client is not left without headers. Once forced, failover is no longer
+  // possible for this turn.
+  if (config.streamHeadersTimeoutMs > 0) {
+    headerTimer = setTimeout(start, config.streamHeadersTimeoutMs);
+    if (headerTimer.unref) headerTimer.unref();
+  }
+
+  let done;
+  try {
+    done = await call({
+      onReady: start,
+      onEvent: (event) => {
       switch (event.type) {
         case 'answer_delta':
           if (typeof event.text === 'string' && event.text.length) {
@@ -435,7 +469,16 @@ export async function pipeAsOpenAIStream({ res, id, created, modelName, call, in
       }
     },
   });
-  clearInterval(beat);
+  } finally {
+    if (headerTimer) {
+      clearTimeout(headerTimer);
+      headerTimer = null;
+    }
+    if (beat) {
+      clearInterval(beat);
+      beat = null;
+    }
+  }
 
   // The one thing streaming cannot do is retract. If upstream restarted and the
   // final text does not begin with what was already rendered, the caller has been

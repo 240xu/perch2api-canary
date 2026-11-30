@@ -285,6 +285,7 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
   let ttftMs = null;
   let sysLen = 0;
   let roles = '';
+  let ready = false;
 
   try {
     await pace();
@@ -328,6 +329,7 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
           ticket,
           body: buildBody(runId),
           signal,
+          onReady: (meta) => { ready = true; return cb.onReady?.(meta); },
           onEvent: wrap(cb.onEvent),
           onRetry: (attempt, error) => log(`retry ${attempt} for ${runId}: ${error.message}`),
         });
@@ -343,6 +345,7 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
             ticket,
             body: buildBody(runId),
             signal,
+            onReady: (meta) => { ready = true; return cb.onReady?.(meta); },
             onEvent: wrap(cb.onEvent),
           });
         }
@@ -428,6 +431,15 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
       cooldownMs: accountFailure ? config.accountCooldownMs : 0,
       reason: category || code,
     });
+
+    // Before the client has seen a byte, a 429 or a ban can be retried on a
+    // different account. A 403 surface problem is a prompt problem, so it is
+    // not retried; a 5xx is left to callModel's own retry.
+    if (!ready && (status === 429 || category === 'banned')) {
+      error.retryAccount = true;
+      error.accountId = store.accountId(slot);
+      error.code = category || code;
+    }
 
     recordRequest({
       status,
@@ -628,27 +640,50 @@ const server = http.createServer(async (req, res) => {
         + `mode=${config.promptMode} lane=${lane} env=${config.envelopeMode} scrub=${notes.scrubHits ?? 0}`);
 
       if (stream) {
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          Connection: 'keep-alive',
-        });
         try {
-          const done = await runModelCall({
-            model, messages, tools, options, lane, sessionKey, signal: controller.signal,
-            onEvent: (call) => pipeAsOpenAIStream({
-              res,
-              id,
-              created,
-              modelName: model.requested,
-              includeUsage,
-              call,
-            }),
-          });
+          // Nothing is written yet: if the first account answers 429 or is
+          // banned before the first frame, retry another account. Once
+          // pipeAsOpenAIStream has written the 200, no retry is possible.
+          let exclude = [];
+          let done;
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              done = await runModelCall({
+                model, messages, tools, options, lane, sessionKey, exclude, signal: controller.signal,
+                onEvent: (call) => pipeAsOpenAIStream({
+                  res,
+                  id,
+                  created,
+                  modelName: model.requested,
+                  includeUsage,
+                  call,
+                }),
+              });
+              break;
+            } catch (error) {
+              if (error?.retryAccount
+                  && attempt < config.accountRetries
+                  && !res.headersSent
+                  && pool.hasUsable({ exclude: [...exclude, error.accountId] })) {
+                exclude.push(error.accountId);
+                log(`stream failover: ${error.code} on ${error.accountId}, retry ${attempt + 1}/${config.accountRetries}`);
+                continue;
+              }
+              throw error;
+            }
+          }
           log(`done model=${model.requested} served=${done.model} tokens=${done.usage?.totalTokens ?? '?'}`);
         } catch (error) {
           if (res.writableEnded) return;
           const perchError = error instanceof PerchError ? error : new PerchError(error.message);
+          if (!res.headersSent) {
+            openAIError(res, statusForPerchError(perchError), perchError.message, {
+              code: perchError.code,
+              extra: perchError.limit ? { limit: perchError.limit } : null,
+            });
+            log(`stream error before headers: ${perchError.code} ${perchError.message}`);
+            return;
+          }
           res.write(`data: ${JSON.stringify({
             error: {
               message: perchError.message,
@@ -664,10 +699,26 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const completion = await runModelCall({
-        model, messages, tools, options, lane, sessionKey, signal: controller.signal,
-        onEvent: (call) => collectCompletion({ id, created, modelName: model.requested, expectedModelId: model.preferredModelId ?? null, call }),
-      });
+      let exclude = [];
+      let completion;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          completion = await runModelCall({
+            model, messages, tools, options, lane, sessionKey, exclude, signal: controller.signal,
+            onEvent: (call) => collectCompletion({ id, created, modelName: model.requested, expectedModelId: model.preferredModelId ?? null, call }),
+          });
+          break;
+        } catch (error) {
+          if (error?.retryAccount
+              && attempt < config.accountRetries
+              && pool.hasUsable({ exclude: [...exclude, error.accountId] })) {
+            exclude.push(error.accountId);
+            log(`account failover: ${error.code} on ${error.accountId}, retry ${attempt + 1}/${config.accountRetries}`);
+            continue;
+          }
+          throw error;
+        }
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(completion));
       log(`done model=${model.requested} served=${completion.perch?.model} tokens=${completion.usage?.total_tokens ?? '?'}`);

@@ -184,6 +184,7 @@ export async function callModel({
   body,
   signal,
   onEvent,
+  onReady,
   onRetry,
 }) {
   let attempt = 0;
@@ -249,6 +250,11 @@ export async function callModel({
         heldDigest: response.headers.get('x-perch-call-held-digest'),
         heldTools: response.headers.get('x-perch-call-held-tools'),
       };
+
+      // The response is established but no frame has been read. This is the last
+      // safe point to commit the client response: before it, a 429/403 can still
+      // be retried on another account without the caller ever seeing a 200.
+      onReady?.(meta);
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();

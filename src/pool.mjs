@@ -145,6 +145,12 @@ export class AccountPool {
     return this.#take(candidates[0], sessionKey, false);
   }
 
+  /** True when at least one usable, enabled account is not excluded. */
+  hasUsable({ exclude = [] } = {}) {
+    return this.store.slots.some((slot) => this.#usable(slot)
+      && !exclude.includes(this.store.accountId(slot)));
+  }
+
   markSuccess(slot) {
     const entry = this.#entry(this.store.accountId(slot));
     entry.success += 1;
