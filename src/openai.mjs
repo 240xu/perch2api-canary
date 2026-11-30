@@ -290,6 +290,21 @@ export function normalizeMessages(messages, { mode = config.promptMode } = {}) {
   }
 
   const { system, notes } = composeSystem(collected.join(NL), mode);
+  // Opt-in: copy the system text into the first user turn as well. The system
+  // messages stay in place, so the gate still sees them; this only makes the
+  // caller's own instructions visible to models that weight user text more.
+  if (config.systemEchoUser && system.length) {
+    const firstUser = body.find((entry) => entry.role === 'user');
+    if (firstUser) {
+      const echo = system.join(NL);
+      if (Array.isArray(firstUser.content)) {
+        firstUser.content = [{ type: 'text', text: `${echo}${NL}${NL}` }, ...firstUser.content];
+      } else {
+        firstUser.content = `${echo}${NL}${NL}${firstUser.content}`;
+      }
+      notes.echoUser = true;
+    }
+  }
   const head = system.map((content) => ({ role: 'system', content }));
   return Object.assign([...head, ...body], { notes });
 }

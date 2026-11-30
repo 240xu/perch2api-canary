@@ -185,6 +185,15 @@ export class AccountPool {
     return entry.enabled;
   }
 
+  /** Drop every trace of an account that was deleted from the store. */
+  forget(id) {
+    delete this.state.accounts[id];
+    for (const [key, pin] of Object.entries(this.state.sticky)) {
+      if (pin?.accountId === id) delete this.state.sticky[key];
+    }
+    this.#save();
+  }
+
   snapshot() {
     return JSON.parse(JSON.stringify(this.state));
   }

@@ -198,6 +198,7 @@ export const RUNTIME_FIELDS = {
   sendRoostExtras: { type: 'bool' },
   effortLevel: { type: 'enum', values: ['off', 'low', 'medium', 'high'] },
   scrubIdentity: { type: 'bool' },
+  systemEchoUser: { type: 'bool' },
   turnContext: { type: 'bool' },
   paused: { type: 'bool' },
 };
