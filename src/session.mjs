@@ -23,6 +23,7 @@
  *     (5h and 7d); once either is full the account cannot serve and should be
  *     skipped before the call, not after the 429.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -56,9 +57,16 @@ const REFRESH_RETRY_MS = 900;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class SessionStore {
-  /** @param {string[]} files */
-  constructor(files) {
-    this.slots = files.map((file) => ({
+  /** @param {string[]} files @param {string|null} dir */
+  constructor(files, dir = null) {
+    this.explicitFiles = [...new Set(files)];
+    this.dir = dir;
+    this.slots = this.explicitFiles.map((file) => this.#newSlot(file));
+    this.cursor = 0;
+  }
+
+  #newSlot(file) {
+    return {
       file,
       session: null,
       inflight: 0,
@@ -75,19 +83,59 @@ export class SessionStore {
       refreshCount: 0,
       refreshFailAt: null,
       revokedUntil: 0,
-    }));
-    this.cursor = 0;
+      cooldownUntil: 0,
+      duplicateOf: null,
+      ticket: null,
+    };
   }
 
-  static discover() {
-    const files = [];
+  static discover({ dir = config.sessionDir, files } = {}) {
     // Explicit PERCH_SESSION_FILES entries win over auto-discovered profiles: the
     // operator named that file, and it is the one we know is writable (the CLI
     // profile under $HOME is read-only under the unit's ProtectHome=read-only).
-    for (const p of [...EXTRA_SESSION_FILES, ...SESSION_CANDIDATES]) {
-      if (fs.existsSync(p) && !files.includes(p)) files.push(p);
+    const explicit = files ?? [...EXTRA_SESSION_FILES, ...SESSION_CANDIDATES];
+    return new SessionStore(explicit.filter((p) => {
+      try { return fs.existsSync(p); } catch { return false; }
+    }), dir);
+  }
+
+  /** Every session file: explicit entries first, then the session directory. */
+  #files() {
+    const files = [...this.explicitFiles];
+    if (this.dir) {
+      try {
+        for (const name of fs.readdirSync(this.dir)) {
+          if (name.endsWith('.json') && !name.endsWith('.tmp')) files.push(path.join(this.dir, name));
+        }
+      } catch { /* the directory may not exist yet */ }
     }
-    return new SessionStore(files);
+    return [...new Set(files)];
+  }
+
+  /** Stable, non-secret account id used by the pool and the console. */
+  accountId(slot) {
+    const key = slot?.session?.userId || slot?.file || 'unknown';
+    return crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 16);
+  }
+
+  findById(id) {
+    return this.slots.find((slot) => this.accountId(slot) === id) ?? null;
+  }
+
+  isUsable(slot) {
+    const now = Date.now();
+    return Boolean(slot?.session)
+      && slot.state !== 'banned'
+      && (slot.cooldownUntil ?? 0) <= now
+      && (slot.revokedUntil ?? 0) <= now;
+  }
+
+  remove(id) {
+    const slot = this.findById(id);
+    if (!slot) return false;
+    try { fs.rmSync(slot.file, { force: true }); } catch { /* best effort */ }
+    this.slots = this.slots.filter((s) => s !== slot);
+    return true;
   }
 
   get size() {
@@ -95,7 +143,12 @@ export class SessionStore {
   }
 
   async reload() {
-    for (const slot of this.slots) await this.#load(slot);
+    const byFile = new Map(this.slots.map((slot) => [slot.file, slot]));
+    this.slots = this.#files().map((file) => byFile.get(file) ?? this.#newSlot(file));
+    for (const slot of this.slots) {
+      slot.duplicateOf = null;
+      await this.#load(slot);
+    }
     // Two session files can hold the same account (the CLI profile and a copy in
     // accounts/). Serving the same account twice doubles the request rate against
     // one quota and makes the panel show a phantom second account, so keep the
@@ -140,10 +193,9 @@ export class SessionStore {
   }
 
   /** Round-robin across usable slots: least in-flight, then least recently used. */
-  pick() {
-    const usable = this.slots.filter((s) => s.session
-      && s.state !== 'banned'
-      && Date.now() >= s.revokedUntil);
+  pick({ exclude = [] } = {}) {
+    const usable = this.slots.filter((s) => this.isUsable(s)
+      && !exclude.includes(this.accountId(s)));
     if (!usable.length) {
       const banned = this.slots.find((s) => s.state === 'banned');
       throw Object.assign(new Error(banned
@@ -475,6 +527,7 @@ export class SessionStore {
 
   describe() {
     return this.slots.map((slot) => ({
+      id: this.accountId(slot),
       file: slot.file,
       email: slot.session?.email ?? null,
       userId: slot.session?.userId ?? null,
@@ -491,6 +544,7 @@ export class SessionStore {
       refreshCount: slot.refreshCount,
       lastRefreshAt: slot.lastRefreshAt,
       lastUsed: slot.lastUsed || null,
+      cooldownUntil: slot.cooldownUntil || null,
     }));
   }
 }

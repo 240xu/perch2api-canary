@@ -14,6 +14,7 @@
  * banned-account check. The old build had none of them, which is how a banned
  * account turned into a silent retry storm.
  */
+import crypto from 'node:crypto';
 import http from 'node:http';
 
 import {
@@ -22,6 +23,7 @@ import {
 } from './perch-prefix.mjs';
 import { config, loadRuntime } from './config.mjs';
 import { SessionStore } from './session.mjs';
+import { AccountPool } from './pool.mjs';
 import { maybeRequestTurnTicket } from './ticket.mjs';
 import { buildRequestBody, callModel, fetchAccount, PerchError } from './gateway.mjs';
 import { resolveModel, listModels } from './models.mjs';
@@ -40,6 +42,13 @@ if (runtime.applied.length) {
 
 const store = SessionStore.discover();
 const loaded = await store.reload();
+const pool = new AccountPool({
+  store,
+  stateFile: config.poolStateFile,
+  stickyTtlMs: config.stickyTtlMs,
+  cooldownMs: config.accountCooldownMs,
+});
+await pool.load();
 
 /** Breaker / pause state. Mutable by the panel. */
 const guardState = {
@@ -222,7 +231,7 @@ function statusForPerchError(error) {
  * Run one model call with a per-account retry on 401 (stale access token).
  * Refreshes the token once, then re-issues the identical body.
  */
-async function runModelCall({ model, messages, tools, options, signal, onEvent, lane }) {
+async function runModelCall({ model, messages, tools, options, signal, onEvent, lane, sessionKey = null, exclude = [] }) {
   const effectiveLane = lane || config.lane;
   const fingerprint = envelopeFingerprint({
     lane: effectiveLane,
@@ -245,7 +254,7 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
   const releaseSlot = await semaphore.acquire();
   let picked;
   try {
-    picked = store.pick();
+    picked = pool.select({ sessionKey, exclude });
   } catch (error) {
     // No usable account at all. Record it as a real request outcome — otherwise
     // the panel shows an idle gateway while every caller is being refused — but
@@ -343,8 +352,11 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
 
     const done = await onEvent(call);
     noteSuccess();
+    pool.markSuccess(slot);
     recordRequest({
       status: 200,
+      accountId: store.accountId(slot),
+      sessionKey,
       lane: effectiveLane,
       promptMode: config.promptMode,
       ticketMode: config.ticketMode,
@@ -403,8 +415,24 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
       emit('INFO', { code, message: error.message, status, envelope: fingerprint });
     }
 
+    // A 5xx is an upstream/model problem, not evidence that the account is bad:
+    // the existing retry handles it, and cooling the only account would turn one
+    // bad turn into a gateway-wide no_session. Only 429, a ban and a broken
+    // refresh are account-level.
+    const accountFailure = category === 'banned'
+      || status === 429
+      || code === 'refresh_network'
+      || code === 'refresh_failed';
+    pool.markFailure(slot, {
+      banned: category === 'banned',
+      cooldownMs: accountFailure ? config.accountCooldownMs : 0,
+      reason: category || code,
+    });
+
     recordRequest({
       status,
+      accountId: store.accountId(slot),
+      sessionKey,
       lane: effectiveLane,
       promptMode: config.promptMode,
       ticketMode: config.ticketMode,
@@ -429,6 +457,25 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
     releaseSlot();
     rollDay();
   }
+}
+
+/**
+ * A conversation key for sticky account selection.
+ *
+ * The caller can supply it explicitly (`X-Session-Id`, then the OpenAI `user`
+ * field). Without one, hash the system + first user message, which is what the
+ * upstream prompt cache sees and therefore the right unit to pin.
+ */
+function sessionKeyFor(req, body, messages) {
+  const header = req.headers['x-session-id'];
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  if (typeof body.user === 'string' && body.user.trim()) return body.user.trim();
+  const text = (message) => (Array.isArray(message?.content)
+    ? message.content.map((part) => part?.text ?? part?.content ?? '').join('\n')
+    : String(message?.content ?? ''));
+  const system = messages.find((message) => message.role === 'system');
+  const user = messages.find((message) => message.role === 'user');
+  return crypto.createHash('sha256').update(`${text(system)}\n${text(user)}`).digest('hex').slice(0, 32);
 }
 
 function normalizeOptions(body) {
@@ -475,6 +522,7 @@ export async function gatewayState() {
     envelopeMode: config.envelopeMode,
     userAgent: config.userAgent,
     sessions: store.describe(),
+    pool: pool.snapshot(),
     stats: {
       ...stats,
       envelopes: Object.fromEntries(stats.envelopes),
@@ -575,6 +623,7 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => controller.abort());
 
       const notes = messages.notes ?? {};
+      const sessionKey = sessionKeyFor(req, body, messages);
       log(`chat model=${model.requested} kind=${model.kind} stream=${stream} messages=${messages.length} tools=${tools?.length ?? 0} `
         + `mode=${config.promptMode} lane=${lane} env=${config.envelopeMode} scrub=${notes.scrubHits ?? 0}`);
 
@@ -586,7 +635,7 @@ const server = http.createServer(async (req, res) => {
         });
         try {
           const done = await runModelCall({
-            model, messages, tools, options, lane, signal: controller.signal,
+            model, messages, tools, options, lane, sessionKey, signal: controller.signal,
             onEvent: (call) => pipeAsOpenAIStream({
               res,
               id,
@@ -616,7 +665,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const completion = await runModelCall({
-        model, messages, tools, options, lane, signal: controller.signal,
+        model, messages, tools, options, lane, sessionKey, signal: controller.signal,
         onEvent: (call) => collectCompletion({ id, created, modelName: model.requested, expectedModelId: model.preferredModelId ?? null, call }),
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });

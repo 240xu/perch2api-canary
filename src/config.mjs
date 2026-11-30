@@ -158,6 +158,26 @@ export const config = {
   panelHost: process.env.PERCH_PANEL_HOST || '127.0.0.1',
   panelPort: int(process.env.PERCH_PANEL_PORT, 8802),
 
+  /** WorkBuddy-style console mounted at /direct-admin/ on the panel port. */
+  consoleEnabled: bool(process.env.PERCH_CONSOLE, false),
+  consolePassword: process.env.PERCH_ADMIN_PASSWORD || '',
+
+  /** Additional session directory; every *.json in it is a Perch session. */
+  sessionDir: process.env.PERCH_SESSION_DIR || path.join(process.cwd(), 'accounts'),
+  /** Pool state: enabled flags, sticky pins, cooldowns, per-account stats. */
+  poolStateFile: process.env.PERCH_POOL_STATE || path.join(process.cwd(), 'pool.json'),
+  /** A conversation stays on one account for this long. */
+  stickyTtlMs: int(process.env.PERCH_STICKY_TTL_MS, 30 * 60_000),
+  /** How long a 429/5xx account is skipped. */
+  accountCooldownMs: int(process.env.PERCH_ACCOUNT_COOLDOWN_MS, 2 * 60_000),
+  /** For a stream, how long to wait for upstream headers before committing the client 200. */
+  streamHeadersTimeoutMs: int(process.env.PERCH_STREAM_HEADERS_TIMEOUT_MS, 35_000),
+  /** How many other accounts to try before the first byte of a stream. */
+  accountRetries: int(process.env.PERCH_ACCOUNT_RETRIES, 2),
+
+  /** Copy the system message into the first user message (opt-in). */
+  systemEchoUser: bool(process.env.PERCH_SYSTEM_ECHO_USER, false),
+
   /** Runtime overrides written by the panel (survives restarts). */
   runtimeFile: process.env.PERCH_RUNTIME_FILE || path.join(process.cwd(), 'runtime.json'),
 };

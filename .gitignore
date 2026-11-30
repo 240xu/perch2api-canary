@@ -24,3 +24,7 @@ data/
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Private WorkBuddy console copy (not for the public repo)
+console/
+pool.json
