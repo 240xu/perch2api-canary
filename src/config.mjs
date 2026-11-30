@@ -253,10 +253,17 @@ export function writeRuntimeOverride(key, value) {
   if (next === null) throw Object.assign(new Error(`invalid value for "${key}"`), { status: 400 });
   const current = readRuntimeOverrides();
   current[key] = next;
-  const tmp = `${config.runtimeFile}.${process.pid}.tmp`;
-  fs.mkdirSync(path.dirname(config.runtimeFile), { recursive: true });
+  // The service unit's ReadWritePaths names runtime.json itself, not its
+  // directory, so a temp file beside it is EROFS; accounts/ is a different
+  // filesystem, so renaming from there is EXDEV. Write the temp in the private
+  // /tmp and copy over the existing file, which is the writable path.
+  const tmp = path.join(os.tmpdir(), `perch-runtime-${process.pid}.json`);
   fs.writeFileSync(tmp, `${JSON.stringify(current, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, config.runtimeFile);
+  try {
+    fs.copyFileSync(tmp, config.runtimeFile);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
   config[key] = next;
   return next;
 }
