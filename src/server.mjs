@@ -52,6 +52,12 @@ await pool.load();
 // A ban can be detected by the startup check, the old panel or the console.
 // Persist it here so a restart cannot re-select the account.
 store.onBan = (slot, reason) => pool.persistBan(slot, reason);
+// `/v1/account` and the old panel's probes use store.pick(); they must see the
+// same disabled/banned state as the pool, not just the session file.
+store.isSelectable = (slot) => {
+  const id = store.accountId(slot);
+  return pool.isEnabled(id) && !pool.isBanned(id);
+};
 
 /** Breaker / pause state. Mutable by the panel. */
 const guardState = {

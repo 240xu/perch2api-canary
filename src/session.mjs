@@ -278,6 +278,7 @@ export class SessionStore {
   /** Round-robin across usable slots: least in-flight, then least recently used. */
   pick({ exclude = [] } = {}) {
     const usable = this.slots.filter((s) => this.isUsable(s)
+      && this.isSelectable?.(s) !== false
       && !exclude.includes(this.accountId(s)));
     if (!usable.length) {
       const banned = this.slots.find((s) => s.state === 'banned');

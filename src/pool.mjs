@@ -213,6 +213,10 @@ export class AccountPool {
     this.#save();
   }
 
+  isBanned(id) {
+    return Boolean(this.state.accounts[id]?.banned);
+  }
+
   setEnabled(id, enabled) {
     const entry = this.#entry(id);
     entry.enabled = Boolean(enabled);
