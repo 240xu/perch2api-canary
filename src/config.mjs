@@ -63,6 +63,8 @@ export const config = {
   apiKey: process.env.PERCH2API_KEY || '',
 
   appUrl: (process.env.PERCH_APP_URL || 'https://app.perchai.app').replace(/\/+$/, ''),
+  /** Public gateway base the console shows clients; not the upstream. */
+  publicApiBase: (process.env.PERCH_PUBLIC_API_BASE || 'https://perch.sepic.space/v1').replace(/\/+$/, ''),
 
   /**
    * User-Agent sent upstream. The official CLI builds this from the version in
