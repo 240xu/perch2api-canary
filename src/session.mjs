@@ -56,6 +56,38 @@ const REFRESH_RETRY_MS = 900;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** The Supabase JWT's `sub` is the stable user id, even before the session file
+ * has a userId. Without it, an id based on the access token changes on refresh. */
+export function userIdFromAccessToken(token) {
+  try {
+    const part = String(token || '').split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    return json?.sub || json?.user_id || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Only the official host (or loopback for tests) may receive a Perch token. */
+export function isAllowedAppUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol === 'https:' && url.hostname === 'app.perchai.app') return true;
+    if ((url.hostname === '127.0.0.1' || url.hostname === 'localhost')
+        && (url.protocol === 'http:' || url.protocol === 'https:')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function safeAppUrl(value, fallback) {
+  const raw = String(value || '');
+  if (fallback && raw.replace(/\/+$/, '') === String(fallback).replace(/\/+$/, '')) return fallback;
+  return isAllowedAppUrl(raw) ? new URL(raw).origin : fallback;
+}
+
 export class SessionStore {
   /** @param {string[]} files @param {string|null} dir */
   constructor(files, dir = null) {
@@ -63,6 +95,8 @@ export class SessionStore {
     this.dir = dir;
     this.slots = this.explicitFiles.map((file) => this.#newSlot(file));
     this.cursor = 0;
+    /** Called by markBanned so the pool can persist the ban. */
+    this.onBan = null;
   }
 
   #newSlot(file) {
@@ -85,6 +119,7 @@ export class SessionStore {
       revokedUntil: 0,
       cooldownUntil: 0,
       duplicateOf: null,
+      removed: false,
       ticket: null,
     };
   }
@@ -105,11 +140,22 @@ export class SessionStore {
     if (this.dir) {
       try {
         for (const name of fs.readdirSync(this.dir)) {
-          if (name.endsWith('.json') && !name.endsWith('.tmp')) files.push(path.join(this.dir, name));
+          if (!name.endsWith('.json') || name.endsWith('.tmp')) continue;
+          const full = path.join(this.dir, name);
+          try {
+            // Only session-shaped files belong in the store. pool.json,
+            // runtime.json and other operator files in the same directory would
+            // otherwise become phantom expired accounts.
+            const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
+            if (!parsed?.accessToken && !parsed?.refreshToken) continue;
+            files.push(full);
+          } catch { /* not a session file */ }
         }
       } catch { /* the directory may not exist yet */ }
     }
-    return [...new Set(files)];
+    return [...new Set(files)].filter((file) => {
+      try { return fs.existsSync(file); } catch { return false; }
+    });
   }
 
   /** Stable, non-secret account id used by the pool and the console. */
@@ -132,10 +178,31 @@ export class SessionStore {
 
   remove(id) {
     const slot = this.findById(id);
-    if (!slot) return false;
-    try { fs.rmSync(slot.file, { force: true }); } catch { /* best effort */ }
+    if (!slot) return { ok: false, reason: 'not_found', files: [] };
+    const userId = slot.session?.userId;
+    const targets = new Set([slot.file]);
+    if (userId) {
+      // A dropped duplicate (e.g. ~/.perch/cli-auth-session.json) is not in
+      // this.slots, but it holds the same account and would resurrect it on
+      // the next reload. Delete every file that names this userId.
+      for (const file of this.#files()) {
+        if (file === slot.file) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const other = parsed?.userId ?? userIdFromAccessToken(parsed?.accessToken);
+          if (other === userId) targets.add(file);
+        } catch { /* not a session file */ }
+      }
+    }
+    slot.removed = true;
+    const failed = [];
+    for (const file of targets) {
+      try { fs.rmSync(file, { force: true }); } catch { failed.push(file); }
+    }
     this.slots = this.slots.filter((s) => s !== slot);
-    return true;
+    return failed.length
+      ? { ok: false, reason: 'unwritable', files: failed }
+      : { ok: true, files: [...targets] };
   }
 
   get size() {
@@ -151,20 +218,26 @@ export class SessionStore {
     }
     // Two session files can hold the same account (the CLI profile and a copy in
     // accounts/). Serving the same account twice doubles the request rate against
-    // one quota and makes the panel show a phantom second account, so keep the
-    // first occurrence of each userId.
-    const seen = new Map();
-    const kept = [];
+    // one quota and makes the panel show a phantom second account. Keep the
+    // NEWEST session, not the first: an imported/refreshed file must win over a
+    // stale copy, otherwise the gateway keeps using an old access token.
+    const freshness = (slot) => {
+      const updated = slot.session?.updatedAt ? Date.parse(slot.session.updatedAt) : NaN;
+      if (Number.isFinite(updated)) return updated;
+      return (slot.session?.expiresAt ?? 0) * 1000;
+    };
+    const best = new Map();
     for (const slot of this.slots) {
       const key = slot.session?.userId ?? slot.file;
-      if (seen.has(key)) {
-        slot.duplicateOf = seen.get(key);
-        continue;
-      }
-      seen.set(key, slot.file);
-      kept.push(slot);
+      const current = best.get(key);
+      if (!current || freshness(slot) > freshness(current)) best.set(key, slot);
     }
-    this.slots = kept;
+    for (const slot of this.slots) {
+      const key = slot.session?.userId ?? slot.file;
+      const winner = best.get(key);
+      slot.duplicateOf = winner === slot ? null : winner.file;
+    }
+    this.slots = this.slots.filter((slot) => best.get(slot.session?.userId ?? slot.file) === slot);
     return this.slots.filter((s) => s.session).length;
   }
 
@@ -175,16 +248,26 @@ export class SessionStore {
       if (!parsed?.accessToken) throw new Error('session file has no accessToken');
       slot.session = {
         version: parsed.version ?? 1,
-        appUrl: (parsed.appUrl || config.appUrl).replace(/\/+$/, ''),
+        appUrl: safeAppUrl(parsed.appUrl, config.appUrl),
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken ?? null,
         expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : null,
-        userId: parsed.userId ?? null,
+        userId: parsed.userId ?? userIdFromAccessToken(parsed.accessToken),
         email: parsed.email ?? null,
         updatedAt: parsed.updatedAt ?? null,
       };
       slot.error = null;
-      if (slot.state === 'unknown') slot.state = 'ok';
+      const freshAfterBan = slot.state === 'banned'
+        && parsed.updatedAt
+        && slot.bannedAt
+        && Date.parse(parsed.updatedAt) > slot.bannedAt;
+      if (freshAfterBan || slot.state === 'unknown') {
+        slot.state = 'ok';
+        if (freshAfterBan) {
+          slot.bannedAt = null;
+          slot.blockedReason = null;
+        }
+      }
     } catch (error) {
       slot.session = null;
       slot.error = error.message;
@@ -382,6 +465,7 @@ export class SessionStore {
   }
 
   async #persist(slot, session) {
+    if (slot.removed) return;
     slot.session = session;
     try {
       await fsp.mkdir(path.dirname(slot.file), { recursive: true, mode: 0o700 });
@@ -523,6 +607,7 @@ export class SessionStore {
       file: slot.file,
       blockedReason,
     });
+    this.onBan?.(slot, blockedReason);
   }
 
   describe() {

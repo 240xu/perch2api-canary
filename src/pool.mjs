@@ -164,6 +164,11 @@ export class AccountPool {
     const id = this.store.accountId(slot);
     const entry = this.#entry(id);
     entry.failed += 1;
+    // A rate limit or a ban invalidates the soft pin: keeping it would send the
+    // next turn of the same conversation back to the account that just failed.
+    for (const [key, pin] of Object.entries(this.state.sticky)) {
+      if (pin?.accountId === id) delete this.state.sticky[key];
+    }
     if (banned) {
       entry.banned = true;
       entry.bannedAt = Date.now();
@@ -174,6 +179,36 @@ export class AccountPool {
     } else if (cooldownMs > 0) {
       entry.cooldownUntil = Date.now() + cooldownMs;
       slot.cooldownUntil = entry.cooldownUntil;
+    }
+    this.#save();
+  }
+
+  /** Persist a ban detected by the startup check, the panel or the console. */
+  persistBan(slot, reason = 'banned') {
+    const id = this.store.accountId(slot);
+    const entry = this.#entry(id);
+    entry.banned = true;
+    entry.bannedAt = Date.now();
+    entry.blockedReason = reason;
+    slot.state = 'banned';
+    slot.bannedAt = entry.bannedAt;
+    slot.blockedReason = reason;
+    this.#save();
+  }
+
+  /** A fresh login for the same userId is a legitimate unban attempt. */
+  clearBan(id) {
+    const entry = this.#entry(id);
+    entry.banned = false;
+    entry.bannedAt = null;
+    entry.blockedReason = null;
+    entry.cooldownUntil = 0;
+    const slot = this.store.findById(id);
+    if (slot) {
+      slot.state = 'ok';
+      slot.bannedAt = null;
+      slot.blockedReason = null;
+      slot.cooldownUntil = 0;
     }
     this.#save();
   }

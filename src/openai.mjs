@@ -513,6 +513,8 @@ export async function pipeAsOpenAIStream({ res, id, created, modelName, call, in
       res.write('data: [DONE]\n\n');
       res.end();
     }
+    // Let runModelCall record this as a failure rather than a 200.
+    done.conflict = true;
     return done;
   }
 

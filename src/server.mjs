@@ -49,6 +49,9 @@ const pool = new AccountPool({
   cooldownMs: config.accountCooldownMs,
 });
 await pool.load();
+// A ban can be detected by the startup check, the old panel or the console.
+// Persist it here so a restart cannot re-select the account.
+store.onBan = (slot, reason) => pool.persistBan(slot, reason);
 
 /** Breaker / pause state. Mutable by the panel. */
 const guardState = {
@@ -354,6 +357,34 @@ async function runModelCall({ model, messages, tools, options, signal, onEvent, 
     };
 
     const done = await onEvent(call);
+    if (done?.conflict) {
+      // The stream already told the client its prefix was untrustworthy. That is
+      // not a 200 and not a healthy account; recording it as one hides a provider
+      // that restarts every turn.
+      noteFailure();
+      pool.markFailure(slot, { cooldownMs: config.accountCooldownMs, reason: 'stream_restart_conflict' });
+      recordRequest({
+        status: 502,
+        accountId: store.accountId(slot),
+        sessionKey,
+        lane: effectiveLane,
+        promptMode: config.promptMode,
+        ticketMode: config.ticketMode,
+        model: model.requested,
+        modelKind: model.kind,
+        envelopeMode: config.envelopeMode,
+        envelope: fingerprint,
+        sysLen,
+        roles,
+        scrubHits: scrubHits(),
+        bodyBytes: JSON.stringify(first).length,
+        ttftMs,
+        totalMs: Date.now() - started,
+        code: 'stream_restart_conflict',
+        message: 'upstream restarted mid-stream and contradicted the delivered prefix',
+      });
+      return done;
+    }
     noteSuccess();
     pool.markSuccess(slot);
     recordRequest({
