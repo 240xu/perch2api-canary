@@ -775,7 +775,7 @@ server.listen(config.port, config.host, () => {
 
 if (config.panelEnabled) {
   try {
-    await startPanel({ state: gatewayState, store, guardState, config });
+    await startPanel({ state: gatewayState, store, pool, guardState, config });
   } catch (error) {
     console.warn(`panel did not start: ${error.message}`);
   }

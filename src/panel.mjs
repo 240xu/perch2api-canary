@@ -664,10 +664,35 @@ setInterval(() => { if (document.getElementById('redline').classList.contains('a
 </body>
 </html>`;
 
-export async function startPanel({ state, store, guardState, config: cfg }) {
+export async function startPanel({ state, store, pool, guardState, config: cfg }) {
+  let consoleHandler = null;
+  if (cfg.consoleEnabled) {
+    try {
+      // The console is a private directory (gitignored). A public checkout
+      // without it simply runs the old panel; PERCH_CONSOLE=1 in a deployment
+      // that has the directory is the only way this import is attempted.
+      const { createConsoleHandler } = await import('../console/src/router.mjs');
+      consoleHandler = await createConsoleHandler({ state, store, pool, guardState, config: cfg });
+    } catch (error) {
+      console.warn(`console did not start: ${error.message}`);
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const route = url.pathname.replace(/\/+$/, '') || '/';
+
+    // /direct-admin/* has its own Basic auth and must be checked before the
+    // old panel's ?k= gate: the two auth schemes are deliberately separate.
+    if (consoleHandler && (route === '/direct-admin' || route.startsWith('/direct-admin/'))) {
+      try {
+        await consoleHandler(req, res, url);
+      } catch (error) {
+        if (!res.headersSent) json(res, error.status || 500, { ok: false, error: error.message });
+        else if (!res.writableEnded) res.end();
+      }
+      return;
+    }
 
     // The page itself is gated too. It used to be served before the key check, which
     // meant anyone who could reach the port got the full UI (tab names, field names,
