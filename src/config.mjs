@@ -189,7 +189,7 @@ export const config = {
  * configuration and stays in `.env` where systemd owns it.
  */
 export const RUNTIME_FIELDS = {
-  promptMode: { type: 'enum', values: ['canary', 'canary-merge', 'canary-scrub', 'full', 'full-agents', 'off'] },
+  promptMode: { type: 'enum', values: ['canary', 'canary-merge', 'canary-scrub', 'full', 'full-agents'] },
   lane: { type: 'enum', values: ['chat', 'code', 'worker'] },
   ticketMode: { type: 'enum', values: ['off', 'best-effort', 'required'] },
   envelopeMode: { type: 'enum', values: ['honeypot', 'magpie'] },

@@ -20,6 +20,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { SessionStore } from './session.mjs';
+
 const VERSION = 1;
 const DEFAULT_STICKY_MS = 30 * 60_000;
 const DEFAULT_COOLDOWN_MS = 2 * 60_000;
@@ -33,12 +35,18 @@ export class AccountPool {
    *   cooldownMs?: number,
    * }} options
    */
-  constructor({ store, stateFile, stickyTtlMs = DEFAULT_STICKY_MS, cooldownMs = DEFAULT_COOLDOWN_MS }) {
+  constructor({
+    store, stateFile,
+    stickyTtlMs = DEFAULT_STICKY_MS,
+    cooldownMs = DEFAULT_COOLDOWN_MS,
+    usagePreflight = true,
+  }) {
     if (!store) throw new Error('AccountPool needs a SessionStore');
     this.store = store;
     this.stateFile = stateFile;
     this.stickyTtlMs = stickyTtlMs;
     this.cooldownMs = cooldownMs;
+    this.usagePreflight = usagePreflight;
     this.state = { version: VERSION, accounts: {}, sticky: {} };
   }
 
@@ -90,6 +98,10 @@ export class AccountPool {
 
   #usable(slot) {
     if (!this.store.isUsable(slot)) return false;
+    if (this.usagePreflight && slot.account) {
+      const usage = SessionStore.manualWindowState(slot.account);
+      if (usage.exhausted) return false;
+    }
     const id = this.store.accountId(slot);
     if (!this.isEnabled(id)) return false;
     return !this.state.accounts[id]?.banned;
@@ -132,7 +144,16 @@ export class AccountPool {
 
     const candidates = this.store.slots.filter((slot) => this.#usable(slot)
       && !exclude.includes(this.store.accountId(slot)));
-    candidates.sort((a, b) => (a.inflight - b.inflight) || (a.lastUsed - b.lastUsed));
+    const remaining = (slot) => {
+      if (!slot.account) return Number.POSITIVE_INFINITY;
+      const usage = SessionStore.manualWindowState(slot.account);
+      const window = usage.windows?.[0];
+      if (!window || window.cap == null || window.used == null) return Number.POSITIVE_INFINITY;
+      return Math.max(0, window.cap - window.used);
+    };
+    candidates.sort((a, b) => (remaining(b) - remaining(a))
+      || (a.inflight - b.inflight)
+      || (a.lastUsed - b.lastUsed));
 
     if (!candidates.length) {
       const banned = this.store.slots.find((slot) => slot.state === 'banned');

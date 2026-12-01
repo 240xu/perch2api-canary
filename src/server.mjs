@@ -47,6 +47,7 @@ const pool = new AccountPool({
   stateFile: config.poolStateFile,
   stickyTtlMs: config.stickyTtlMs,
   cooldownMs: config.accountCooldownMs,
+  usagePreflight: config.usagePreflight,
 });
 await pool.load();
 // A ban can be detected by the startup check, the old panel or the console.
